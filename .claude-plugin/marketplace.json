@@ -68,6 +68,15 @@
         "name": "lifebugz"
       },
       "category": "productivity"
+    },
+    {
+      "name": "terraform-lsp",
+      "source": "./plugins/terraform-lsp",
+      "description": "Terraform language server (terraform-ls) for code intelligence: diagnostics after edits, and go to definition and find references in .tf and .tfvars files.",
+      "author": {
+        "name": "lifebugz"
+      },
+      "category": "development"
     }
   ]
 }
