@@ -1,0 +1,20 @@
+{
+  "name": "gcp-cost",
+  "version": "0.1.0",
+  "description": "Read-only Google Cloud costs from your gcloud login: list prices of any SKU from the Cloud Billing Catalog API, and spend by service, SKU or project from your billing export in BigQuery.",
+  "author": {
+    "name": "lifebugz"
+  },
+  "userConfig": {
+    "billing_export_table": {
+      "type": "string",
+      "title": "Billing export table",
+      "description": "Your Cloud Billing export table in BigQuery, as project.dataset.table. Leave empty if you only need list prices."
+    },
+    "gcloud_config_dir": {
+      "type": "string",
+      "title": "gcloud config folder",
+      "description": "Path of a gcloud config folder to use instead of the default one, such as ~/.config/gcloud-work. It becomes CLOUDSDK_CONFIG. Leave empty for the default."
+    }
+  }
+}

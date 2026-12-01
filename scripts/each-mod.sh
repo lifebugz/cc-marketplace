@@ -52,10 +52,14 @@ lint() {
   done
 }
 
-test_mods() {
-  for hooks in plugins/*/hooks/hooks.json; do
-    [ -f "$hooks" ] || continue
-    claude plugin test "${hooks%/hooks/hooks.json}" || failed=1
+test_plugins() {
+  for dir in plugins/*/; do
+    dir=${dir%/}
+    if [ -f "$dir/hooks/hooks.json" ]; then
+      claude plugin test "$dir" || failed=1
+    elif [ -d "$dir/tests" ]; then
+      bun test "./$dir/" || failed=1
+    fi
   done
 }
 
@@ -72,7 +76,7 @@ shift
 case $check in
   typecheck) typecheck ;;
   lint) lint "$@" ;;
-  test) test_mods ;;
+  test) test_plugins ;;
   validate) validate ;;
   *)
     echo "Unknown check: $check" >&2
