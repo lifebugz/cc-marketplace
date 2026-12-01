@@ -43,7 +43,7 @@ Work (some.one@example.com) · Office Mac
 | Runs on another computer, and you named it                     | `Browser 2 (profile unknown) · Home PC`                  |
 | Runs on another computer you have not named                    | `Browser 2 (profile unknown) · another Windows computer` |
 
-The labels show up in four places:
+The labels show up in five places:
 
 1. **The browser list.** When Claude calls `list_connected_browsers`, each
    browser's `name` is its label. New fields add the rest: `bridgeName` (the
@@ -70,6 +70,13 @@ The labels show up in four places:
    Before the session's first browser call, the mod adds nothing and never
    connects to the browser, so a session that does not use the browser costs
    nothing.
+
+5. **The "pick a browser" error.** When no browser is picked for the session,
+   a browser call fails and lists every connected browser for Claude to ask
+   you about. The mod puts each browser's label in that list, so the question
+   shows `Work (some.one@example.com) · Office Mac`, not the computer's name
+   twice. Claude Code then reads that answer as a normal result, not as an
+   error.
 
 A subagent (a helper Claude starts for part of a task) sees the same labels
 as Claude.

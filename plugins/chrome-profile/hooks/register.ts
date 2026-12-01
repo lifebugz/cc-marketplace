@@ -1,12 +1,19 @@
-import type { EngineInterface, FsEntry, Register } from 'claude-code'
+import type {
+  EngineInterface,
+  FsEntry,
+  Register,
+  ToolCallResult,
+} from 'claude-code'
 
 import type { ProfileCommand } from './command'
 import { USAGE, chooser, parseCommand, pickedIndex } from './command'
 import type { Description, Listed, ParsedList } from './context'
 import {
+  browsersInError,
   joinedText,
   parseList,
   profileLine,
+  relabelError,
   relabelSelected,
   rewriteList,
   toBrowser,
@@ -299,9 +306,9 @@ async function resolveProfiles($: EngineInterface): Promise<Resolved> {
 
 async function describeAll(
   $: EngineInterface,
-  parsed: ParsedList,
+  browsers: readonly Listed[],
 ): Promise<readonly Described[]> {
-  const ids = parsed.browsers.map(listed => listed.deviceId)
+  const ids = browsers.map(listed => listed.deviceId)
   let current = resolved
   if (current === undefined || ids.some(id => !resolvedIds.has(id))) {
     current = await resolveProfiles($)
@@ -311,7 +318,7 @@ async function describeAll(
     }
   }
   const names = parseNames(await storeGet($, 'names'))
-  return parsed.browsers.map((listed, index) => {
+  return browsers.map((listed, index) => {
     const browser = toBrowser(listed, index + 1)
     const profile = mergeProfile(
       current.profiles.get(listed.deviceId),
@@ -351,6 +358,22 @@ function descriptionsOf(
   )
 }
 
+async function relabelledError(
+  $: EngineInterface,
+  result: Readonly<Extract<ToolCallResult, { readonly isError: true }>>,
+): Promise<ToolCallResult> {
+  const error = typeof result.result === 'string' ? result.result : result.text
+  const browsers = error === undefined ? [] : browsersInError(error)
+  if (error === undefined || browsers.length === 0) {
+    return result
+  }
+  const text = relabelError(
+    error,
+    descriptionsOf(await describeAll($, browsers)),
+  )
+  return { ...result, result: text, text }
+}
+
 async function listBrowsers(
   $: EngineInterface,
 ): Promise<ParsedList | undefined> {
@@ -377,7 +400,7 @@ async function listDescribed(
   $: EngineInterface,
 ): Promise<readonly Described[] | undefined> {
   const parsed = await listBrowsers($)
-  return parsed === undefined ? undefined : describeAll($, parsed)
+  return parsed === undefined ? undefined : describeAll($, parsed.browsers)
 }
 
 /** True for the one call that marks the browser as used in this session. */
@@ -483,7 +506,7 @@ async function nameBrowser(
   if (parsed === undefined || parsed.browsers.length === 0) {
     return 'No browsers are connected.'
   }
-  const described = await describeAll($, parsed)
+  const described = await describeAll($, parsed.browsers)
   const isProfile = command.kind === 'name'
   const candidates = described.filter(item =>
     isProfile
@@ -594,11 +617,10 @@ export const register: Register = on => {
       return next(e)
     }
     const result = await next(e)
-    if (
-      result.deny !== undefined ||
-      result.isError === true ||
-      !(await markUsed($))
-    ) {
+    if (result.isError === true) {
+      return relabelledError($, result)
+    }
+    if (result.deny !== undefined || !(await markUsed($))) {
       return result
     }
     const line = lineOf(await listDescribed($))
@@ -623,7 +645,7 @@ export const register: Register = on => {
     lastSeen = parsed
     const blocks = rewriteList(
       parsed,
-      descriptionsOf(await describeAll($, parsed)),
+      descriptionsOf(await describeAll($, parsed.browsers)),
     )
     return { ...result, result: blocks, text: joinedText(blocks) }
   }).catch(async (_$, e, next) => next(e))

@@ -98,6 +98,7 @@ export interface WorldOptions {
   readonly listAnswer?: Readonly<ToolCallResult>
   /** What `select_browser` answers Claude, when not its usual success. */
   readonly selectAnswer?: Readonly<ToolCallResult>
+  readonly navigateAnswer?: Readonly<ToolCallResult>
   /** How long the mod's own list call waits on the mock clock before it answers. */
   readonly listDelayMs?: number
   /** What the store holds before the test. */
@@ -236,6 +237,9 @@ export function chrome(on: On, options: WorldOptions = {}): World {
         options.selectAnswer ??
         textResult(`Selected browser "${picked?.name ?? 'Browser 9'}".`)
       )
+    }
+    if (e.tool === NAVIGATE_TOOL && options.navigateAnswer !== undefined) {
+      return options.navigateAnswer
     }
     return textResult('ok')
   })
