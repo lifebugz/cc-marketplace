@@ -11,6 +11,7 @@ export interface PriceArgs {
   readonly region: string | undefined
   readonly limit: number
   readonly gcloudConfig: string | undefined
+  readonly quotaProject: string | undefined
 }
 
 export interface SpendArgs {
@@ -25,6 +26,8 @@ export interface SpendArgs {
   readonly gcloudConfig: string | undefined
 }
 
+export const PROJECT_ID = '[a-z][a-z0-9-]{4,28}[a-z0-9]'
+const WHOLE_PROJECT_ID = new RegExp(`^${PROJECT_ID}$`)
 const DEFAULT_LIMIT = 20
 const DEFAULT_MAX_BYTES = 1_073_741_824
 const UNFILLED_SETTING = /^\$\{user_config\.\w+\}$/
@@ -69,6 +72,16 @@ function gcloudConfig(value: string | undefined): string | undefined {
     return `${homedir()}${dir.slice(1)}`
   }
   return dir
+}
+
+function quotaProject(value: string | undefined): string | undefined {
+  const project = setting(value)
+  if (project !== undefined && !WHOLE_PROJECT_ID.test(project)) {
+    throw new UsageError(
+      `--quota-project must be a project ID, such as my-project-123, not "${project}"`,
+    )
+  }
+  return project
 }
 
 function filter(value: string | undefined, flag: string): string | undefined {
@@ -139,6 +152,7 @@ export function parsePriceArgs(argv: readonly string[]): PriceArgs {
         region: { type: 'string' },
         limit: { type: 'string' },
         'gcloud-config': { type: 'string' },
+        'quota-project': { type: 'string' },
       },
     }),
   )
@@ -154,6 +168,7 @@ export function parsePriceArgs(argv: readonly string[]): PriceArgs {
     region: filter(values.region, '--region'),
     limit: positive(values.limit, '--limit', DEFAULT_LIMIT),
     gcloudConfig: gcloudConfig(values['gcloud-config']),
+    quotaProject: quotaProject(values['quota-project']),
   }
 }
 

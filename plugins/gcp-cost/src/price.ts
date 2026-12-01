@@ -70,11 +70,14 @@ export async function price(
   system: System,
   env: ExtraEnv,
 ): Promise<string> {
-  const token = await accessToken(system, env)
+  const auth = {
+    token: await accessToken(system, env),
+    quotaProject: args.quotaProject,
+  }
   const services: Service[] = []
   for await (const page of pages(
     system,
-    token,
+    auth,
     SERVICES_URL,
     readServicesPage,
   )) {
@@ -86,7 +89,7 @@ export async function price(
   let read = 0
   for await (const page of pages(
     system,
-    token,
+    auth,
     skusUrl(service.id),
     readSkusPage,
   )) {

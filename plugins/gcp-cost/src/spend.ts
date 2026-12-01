@@ -1,4 +1,4 @@
-import { UsageError } from './args.js'
+import { PROJECT_ID, UsageError } from './args.js'
 import type { Grouping, SpendArgs } from './args.js'
 import { centsText, nanosOfDecimal } from './decimal.js'
 import type { Nanos } from './decimal.js'
@@ -27,8 +27,9 @@ interface SpendRow {
   readonly groupCount: number
 }
 
-const TABLE =
-  /^([a-z][a-z0-9-]{4,28}[a-z0-9])\.([A-Za-z0-9_]{1,1024})\.([A-Za-z0-9_]{1,1024})$/
+const TABLE = new RegExp(
+  `^(${PROJECT_ID})\\.([A-Za-z0-9_]{1,1024})\\.([A-Za-z0-9_]{1,1024})$`,
+)
 const WHOLE = /^\d+$/
 const MAX_ROWS = 10_000
 

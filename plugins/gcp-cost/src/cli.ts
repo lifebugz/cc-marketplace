@@ -16,7 +16,7 @@ export interface Outcome {
 
 const USAGE = `Usage:
   gcp-cost price --service <name|ID> --match <words> [--region <region>]
-                 [--limit 20] [--gcloud-config <dir>]
+                 [--limit 20] [--gcloud-config <dir>] [--quota-project <id>]
   gcp-cost spend --table <project.dataset.table> [--from YYYY-MM-DD] [--to YYYY-MM-DD]
                  [--project <id>] [--service <description>] [--by service|sku|project]
                  [--limit 20] [--max-bytes 1073741824] [--gcloud-config <dir>]`

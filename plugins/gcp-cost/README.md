@@ -28,13 +28,14 @@ It only reads. It never changes anything in your Google Cloud account.
 /plugin install gcp-cost --marketplace lifebugz/cc-marketplace
 ```
 
-The plugin asks for two settings. You can change them later with
-`/plugin configure gcp-cost@lifebugz`.
+The plugin asks for three settings, all optional. You can change them later
+with `/plugin configure gcp-cost@lifebugz`.
 
-| Setting              | What to enter                                                                                                                                   |
-| :------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Billing export table | Your export table as `project.dataset.table`. Leave it empty if you only need list prices.                                                      |
-| gcloud config folder | A gcloud config folder for another login, such as `~/.config/gcloud-work`. It becomes `CLOUDSDK_CONFIG`. Leave it empty for your default login. |
+| Setting              | What to enter                                                                                                                                                                          |
+| :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Billing export table | Your export table as `project.dataset.table`. Leave it empty if you only need list prices.                                                                                             |
+| gcloud config folder | A gcloud config folder for another login, such as `~/.config/gcloud-work`. It becomes `CLOUDSDK_CONFIG`. Leave it empty for your default login.                                        |
+| Quota project        | The ID of a project of yours with the Cloud Billing API enabled. Price lookups then count against its quota (see Limits). Leave it empty to use the quota that all gcloud users share. |
 
 ## Examples
 
@@ -84,9 +85,12 @@ Run `gcp-cost` with no arguments for every flag.
 - claude.ai and Cowork don't install plugins with a top-level `bin/` folder,
   so this plugin works in Claude Code only.
 - Prices are in USD.
-- Price lookups send your gcloud token with no quota project, so Google counts
-  them against the quota project that all gcloud users share
+- Without a quota project, Google counts price lookups against the quota
+  project that all gcloud users share
   ([quota project](https://docs.cloud.google.com/docs/quotas/quota-project)).
   When others use that quota up, the command fails with HTTP 429 until it
-  refills. Spend queries are not affected: they run as jobs in the export
-  table's project.
+  refills. To avoid this, set the quota project setting (or pass
+  `--quota-project`) to a project where the Cloud Billing API is enabled and
+  your login has `serviceusage.services.use` (for example the Service Usage
+  Consumer role; a project owner has it). Spend queries are not affected: they
+  run as jobs in the export table's project.

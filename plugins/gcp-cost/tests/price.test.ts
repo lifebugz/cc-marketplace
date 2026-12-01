@@ -306,6 +306,51 @@ void test('an empty or unfilled --gcloud-config setting leaves CLOUDSDK_CONFIG u
   }
 })
 
+void test('--quota-project names that project on every Catalog call', async () => {
+  const fake = fakeSystem({ responses: CATALOG })
+  const outcome = await main(
+    [...E2_EAST, '--quota-project', 'my-project-1'],
+    fake.system,
+  )
+  assert.equal(outcome.code, 0)
+  assert.equal(fake.headersSent.length, 3)
+  for (const headers of fake.headersSent) {
+    assert.deepEqual(headers, {
+      Authorization: 'Bearer test-token',
+      'x-goog-user-project': 'my-project-1',
+    })
+  }
+})
+
+void test('no, an empty or an unfilled --quota-project names no project', async () => {
+  for (const flags of [
+    [],
+    ['--quota-project', ''],
+    ['--quota-project', '${user_config.quota_project}'],
+  ]) {
+    const fake = fakeSystem({ responses: CATALOG })
+    const outcome = await main([...E2_EAST, ...flags], fake.system)
+    assert.equal(outcome.code, 0)
+    for (const headers of fake.headersSent) {
+      assert.deepEqual(headers, { Authorization: 'Bearer test-token' })
+    }
+  }
+})
+
+void test('a --quota-project that is not a project ID is a usage error, before any call', async () => {
+  for (const value of ['My_Project', 'abc', 'my-project-1\r\nx-evil: 1']) {
+    const fake = fakeSystem({ responses: CATALOG })
+    const outcome = await main(
+      [...E2_EAST, '--quota-project', value],
+      fake.system,
+    )
+    assert.equal(outcome.code, 2, value)
+    assert.match(outcome.stderr, /^--quota-project must be a project ID/)
+    assert.deepEqual(fake.gets, [])
+    assert.deepEqual(fake.runs, [])
+  }
+})
+
 void test('an API error ends with its message', async () => {
   const fake = fakeSystem({
     responses: {
@@ -326,24 +371,38 @@ void test('an API error ends with its message', async () => {
   })
 })
 
-void test('HTTP 429 says the shared gcloud quota is used up', async () => {
-  const fake = fakeSystem({
-    responses: {
-      [SERVICES_URL]: {
-        status: 429,
-        body: JSON.stringify({
-          error: { code: 429, message: 'Quota exceeded.' },
-        }),
-      },
+const TOO_MANY: FakeScript = {
+  responses: {
+    [SERVICES_URL]: {
+      status: 429,
+      body: JSON.stringify({
+        error: { code: 429, message: 'Quota exceeded.' },
+      }),
     },
-  })
-  const outcome = await main(E2_EAST, fake.system)
+  },
+}
+
+void test('HTTP 429 without a quota project says the shared gcloud quota is used up', async () => {
+  const outcome = await main(E2_EAST, fakeSystem(TOO_MANY).system)
   assert.deepEqual(outcome, {
     code: 1,
     stdout: '',
     stderr:
       'The Cloud Billing Catalog API answered HTTP 429: Quota exceeded.\n' +
-      "These calls carry no quota project, so they count against the gcloud CLI's shared quota project, which every gcloud user shares. Others may have used it up. Wait a minute and try once more.\n",
+      "These calls carry no quota project, so they count against the gcloud CLI's shared quota project, which every gcloud user shares. Others may have used it up. Wait a minute and try once more, or pass --quota-project with a project of yours that has the Cloud Billing API enabled.\n",
+  })
+})
+
+void test('HTTP 429 with a quota project is the limit of that project', async () => {
+  const outcome = await main(
+    [...E2_EAST, '--quota-project', 'my-project-1'],
+    fakeSystem(TOO_MANY).system,
+  )
+  assert.deepEqual(outcome, {
+    code: 1,
+    stdout: '',
+    stderr:
+      'The Cloud Billing Catalog API answered HTTP 429: Quota exceeded.\n',
   })
 })
 

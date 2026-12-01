@@ -19,12 +19,13 @@ Copy these flags into every command exactly as written here, quotes included.
 A setting the user has not filled in counts as unset.
 
 - Both commands: `--gcloud-config '${user_config.gcloud_config_dir}'`
+- `price` only: `--quota-project '${user_config.quota_project}'`
 - `spend` only: `--table '${user_config.billing_export_table}'`
 
 ## List prices
 
 ```shell
-gcp-cost price --service 'Compute Engine' --region us-east4 --match 'E2 Instance Core' --gcloud-config '${user_config.gcloud_config_dir}'
+gcp-cost price --service 'Compute Engine' --region us-east4 --match 'E2 Instance Core' --gcloud-config '${user_config.gcloud_config_dir}' --quota-project '${user_config.quota_project}'
 ```
 
 - `--service`: a service name, such as `Compute Engine`, `Cloud Storage` or
@@ -85,6 +86,11 @@ gcp-cost spend --table '${user_config.billing_export_table}' --gcloud-config '${
 - "spend needs the billing export table": ask the user for the table, as
   `project.dataset.table`, or ask them to set it with
   `/plugin configure gcp-cost@lifebugz`.
-- "HTTP 429" from the Catalog API: the quota that all gcloud users share is
-  used up. Wait a minute and run the command once more. If it fails again,
-  stop and tell the user; do not keep retrying.
+- "HTTP 429" from the Catalog API: a quota is used up. Without a quota
+  project it is the quota that all gcloud users share. Wait a minute and run
+  the command once more. If it fails again, stop and tell the user; do not
+  keep retrying. When the quota project setting is empty, suggest they set one
+  with `/plugin configure gcp-cost@lifebugz`.
+- "Cloud Billing API has not been used in project … or it is disabled": the
+  quota project needs the Cloud Billing API. Tell the user to enable it in
+  that project, or to clear the quota project setting.

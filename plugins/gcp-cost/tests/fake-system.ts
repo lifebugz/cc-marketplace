@@ -14,6 +14,7 @@ export interface RunCall {
 export interface FakeSystem {
   readonly system: System
   readonly gets: readonly string[]
+  readonly headersSent: readonly Readonly<Record<string, string>>[]
   readonly runs: readonly RunCall[]
 }
 
@@ -38,10 +39,12 @@ function tokenOnly(call: RunCall): RunResult {
 
 export function fakeSystem(script: FakeScript = {}): FakeSystem {
   const gets: string[] = []
+  const headersSent: Readonly<Record<string, string>>[] = []
   const runs: RunCall[] = []
   const system: System = {
-    get: async url => {
+    get: async (url, headers) => {
       gets.push(url)
+      headersSent.push(headers)
       return Promise.resolve(
         script.responses?.[url] ?? { status: 404, body: `no fake for ${url}` },
       )
@@ -55,5 +58,5 @@ export function fakeSystem(script: FakeScript = {}): FakeSystem {
       Promise.resolve(script.directories?.includes(path) ?? false),
     nowMs: () => NOW_MS,
   }
-  return { system, gets, runs }
+  return { system, gets, headersSent, runs }
 }

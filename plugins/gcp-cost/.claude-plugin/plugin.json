@@ -15,6 +15,11 @@
       "type": "string",
       "title": "gcloud config folder",
       "description": "Path of a gcloud config folder to use instead of the default one, such as ~/.config/gcloud-work. It becomes CLOUDSDK_CONFIG. Leave empty for the default."
+    },
+    "quota_project": {
+      "type": "string",
+      "title": "Quota project",
+      "description": "ID of a project of yours with the Cloud Billing API enabled. Price lookups count against its quota instead of the quota that all gcloud users share. Leave empty to use the shared quota."
     }
   }
 }

@@ -40,12 +40,17 @@ export interface Page<T> {
   readonly next: string | undefined
 }
 
+export interface CatalogAuth {
+  readonly token: string
+  readonly quotaProject: string | undefined
+}
+
 const API = 'https://cloudbilling.googleapis.com/v1'
 const PAGE_SIZE = 5000
 const MAX_CANDIDATES = 10
 const TOO_MANY_REQUESTS = 429
 const SHARED_QUOTA_NOTE =
-  "These calls carry no quota project, so they count against the gcloud CLI's shared quota project, which every gcloud user shares. Others may have used it up. Wait a minute and try once more."
+  "These calls carry no quota project, so they count against the gcloud CLI's shared quota project, which every gcloud user shares. Others may have used it up. Wait a minute and try once more, or pass --quota-project with a project of yours that has the Cloud Billing API enabled."
 
 export const SERVICES_URL = `${API}/services?pageSize=${String(PAGE_SIZE)}`
 
@@ -185,30 +190,37 @@ function apiMessage(body: string): string {
     : body.trim().slice(0, 300)
 }
 
-function apiError(response: HttpResponse): string {
+function apiError(response: HttpResponse, auth: CatalogAuth): string {
   const answer = `The Cloud Billing Catalog API answered HTTP ${String(response.status)}: ${apiMessage(response.body)}`
-  return response.status === TOO_MANY_REQUESTS
+  return response.status === TOO_MANY_REQUESTS &&
+    auth.quotaProject === undefined
     ? `${answer}\n${SHARED_QUOTA_NOTE}`
     : answer
 }
 
+function headersOf(auth: CatalogAuth): Readonly<Record<string, string>> {
+  const authorization = { Authorization: `Bearer ${auth.token}` }
+  return auth.quotaProject === undefined
+    ? authorization
+    : { ...authorization, 'x-goog-user-project': auth.quotaProject }
+}
+
 export async function* pages<T>(
   system: System,
-  token: string,
+  auth: CatalogAuth,
   url: string,
   read: (body: string) => Page<T>,
 ): AsyncGenerator<readonly T[]> {
+  const headers = headersOf(auth)
   let pageToken: string | undefined
   do {
     const target =
       pageToken === undefined
         ? url
         : `${url}&pageToken=${encodeURIComponent(pageToken)}`
-    const response = await system.get(target, {
-      Authorization: `Bearer ${token}`,
-    })
+    const response = await system.get(target, headers)
     if (response.status !== 200) {
-      throw new Error(apiError(response))
+      throw new Error(apiError(response, auth))
     }
     const page = read(response.body)
     yield page.items
