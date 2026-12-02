@@ -82,6 +82,11 @@
       "name": "terraform-lsp",
       "source": "./plugins/terraform-lsp",
       "category": "development"
+    },
+    {
+      "name": "gcp-cost",
+      "source": "./plugins/gcp-cost",
+      "category": "development"
     }
   ]
 }
