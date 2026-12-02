@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { A, B, C, LABELS, NAVIGATE_TOOL, chrome } from './world'
+import { A, B, C, LABELS, NAVIGATE_TOOL, chrome, listInUse } from './world'
 
 const URL = 'https://example.com'
 const ASK =
@@ -21,6 +21,7 @@ describe('a browser call refused because no browser is selected', () => {
   test('names each browser by its label', async ($, on) => {
     const error = noneSelected(['Office Mac', 'Browser 2', 'Office Mac'])
     const world = chrome(on, {
+      listAnswer: listInUse(),
       navigateAnswer: { isError: true, result: `Error: ${error}`, text: error },
     })
 
@@ -29,11 +30,11 @@ describe('a browser call refused because no browser is selected', () => {
     const relabelled = `Error: ${noneSelected([
       LABELS[0] ?? '',
       LABELS[1] ?? '',
-      'Browser 3 (profile unknown) · Office Mac',
+      'Browser 3 (profile unknown) · Office Mac [blocked]',
     ])}`
     expect(result.result).toBe(relabelled)
     expect(result.text).toBe(relabelled)
-    expect(world.mcpCalls).toEqual([])
+    expect(world.mcpCalls).toEqual(['list_connected_browsers'])
   })
 
   test('an error that names no browser stays as it was', async ($, on) => {

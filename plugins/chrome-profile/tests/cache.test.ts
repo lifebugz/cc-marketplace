@@ -34,8 +34,8 @@ describe('the device cache', () => {
 
     expect(labelsOf(await $.tool.call({ tool: LIST_TOOL }))).toEqual([
       'Work (some.one@example.com) · Office Mac',
-      'Browser 2 (profile unknown) · a Windows computer',
-      'Browser 3 (profile unknown) · a macOS computer',
+      'Browser 2 (profile unknown) · a Windows computer [blocked]',
+      'Browser 3 (profile unknown) · a macOS computer [blocked]',
     ])
   })
 
@@ -65,7 +65,7 @@ describe('names you gave', () => {
     })
 
     expect(labelsOf(await $.tool.call({ tool: LIST_TOOL }))[1]).toBe(
-      'Laptop work (named by you) · Home PC',
+      'Laptop work (named by you) · Home PC [blocked]',
     )
   })
 
@@ -84,7 +84,7 @@ describe('/chrome-profile name and machine', () => {
     })
 
     expect(await run($, 'name Laptop work')).toBe(
-      'Browser 2 (profile unknown) · another Windows computer is now Laptop work (named by you) · another Windows computer.',
+      'Browser 2 (profile unknown) · another Windows computer [blocked] is now Laptop work (named by you) · another Windows computer [blocked].',
     )
     expect(store.get('names')).toEqual({ [B]: { profile: 'Laptop work' } })
   })
@@ -98,7 +98,7 @@ describe('/chrome-profile name and machine', () => {
 
     expect(store.get('names')).toEqual({ [B]: { machine: 'Home PC' } })
     expect(labelsOf(await $.tool.call({ tool: LIST_TOOL }))[1]).toBe(
-      'Browser 2 (profile unknown) · Home PC',
+      'Browser 2 (profile unknown) · Home PC [blocked]',
     )
   })
 

@@ -8,7 +8,8 @@ to the next.
 This mod tells Claude, and you, which profile, Google account and computer
 each browser is. Claude then picks the right profile for each task by itself,
 and can use two or more profiles in one session. The mod never asks you which
-profile to use, and it never blocks a browser call.
+profile to use. It blocks every browser it cannot show runs on this computer
+(see [Blocked browsers](#blocked-browsers)).
 
 Tested with Claude Code 2.1.325 in the terminal, the VS Code extension and the
 Desktop app, with Claude in Chrome 1.0.107 and Google Chrome on macOS.
@@ -30,18 +31,20 @@ Each browser gets a label: the profile, then the computer it runs on.
 Work (some.one@example.com) · Office Mac
 ```
 
-| The browser's profile                                          | Its label                                                |
-| :------------------------------------------------------------- | :------------------------------------------------------- |
-| Has a Google account                                           | `Work (some.one@example.com) · Office Mac`               |
-| Is named after its account                                     | `some.one@example.com · Office Mac`                      |
-| Has an account signed in on the web only                       | `Scratch (web: some.one@example.com) · …`                |
-| Has no Google account                                          | `Scratch (no account) · Office Mac`                      |
-| Is unknown, but you named it                                   | `Work (named by you) · Office Mac`                       |
-| Is unknown                                                     | `Browser 2 (profile unknown) · another macOS computer`   |
-| Is unknown, and this computer's Chrome files could not be read | `Browser 2 (profile unknown) · a macOS computer`         |
-| Is unknown, in Desktop (it says the browser runs here)         | `Browser 2 (profile unknown) · Office Mac`               |
-| Runs on another computer, and you named it                     | `Browser 2 (profile unknown) · Home PC`                  |
-| Runs on another computer you have not named                    | `Browser 2 (profile unknown) · another Windows computer` |
+| The browser's profile                                          | Its label                                                          |
+| :------------------------------------------------------------- | :----------------------------------------------------------------- |
+| Has a Google account                                           | `Work (some.one@example.com) · Office Mac`                         |
+| Is named after its account                                     | `some.one@example.com · Office Mac`                                |
+| Has an account signed in on the web only                       | `Scratch (web: some.one@example.com) · …`                          |
+| Has no Google account                                          | `Scratch (no account) · Office Mac`                                |
+| Is unknown, but you named it                                   | `Work (named by you) · Office Mac`                                 |
+| Is unknown                                                     | `Browser 2 (profile unknown) · another macOS computer [blocked]`   |
+| Is unknown, and this computer's Chrome files could not be read | `Browser 2 (profile unknown) · a macOS computer [blocked]`         |
+| Is unknown, in Desktop (it says the browser runs here)         | `Browser 2 (profile unknown) · Office Mac`                         |
+| Runs on another computer, and you named it                     | `Browser 2 (profile unknown) · Home PC [blocked]`                  |
+| Runs on another computer you have not named                    | `Browser 2 (profile unknown) · another Windows computer [blocked]` |
+
+A label that ends with `[blocked]` belongs to a browser the mod blocks.
 
 The labels show up in five places:
 
@@ -81,6 +84,43 @@ The labels show up in five places:
 A subagent (a helper Claude starts for part of a task) sees the same labels
 as Claude.
 
+## Blocked browsers
+
+The mod lets Claude use only browsers on this computer, the one Claude Code
+runs on. A browser is on this computer when the mod finds its profile in this
+computer's Chrome files (now, or in an earlier session), or when the Desktop
+app says it runs here. The mod blocks every other browser. That includes a
+browser on a second Mac, and a browser here that the mod cannot find, such as
+one in another Chromium browser (the mod reads only Google Chrome's files).
+
+The mod blocks:
+
+- `select_browser` to a blocked browser.
+- Every other browser call while a blocked browser is the one in use. Before
+  each call, the mod lists the browsers and checks the one marked `inUse`:
+  that is where the call would go. A list took about 55 ms in earlier tests,
+  once the session's first call had opened the connection.
+
+A blocked call never runs. Claude reads why, and which browsers it may use:
+
+```
+chrome-profile blocked this call: "Browser 4 (profile unknown) · another
+Windows computer [blocked]" is not known to run on this computer, and only
+browsers on this computer may be used. Use select_browser with a browser on
+this computer: "Work (some.one@example.com) · Office Mac" (deviceId …).
+```
+
+The mod never blocks `list_connected_browsers`, `switch_browser`, or
+`select_browser` to a browser on this computer, so Claude can always move off
+a blocked browser. `switch_browser` lets you pick a browser in Chrome; if you
+pick a blocked one, the next browser call is blocked.
+
+When the mod cannot check, because its list call fails or takes 5 seconds or
+more, it blocks the call too and tells Claude to list the browsers and try
+again. The list Claude gets then stands in for the mod's own.
+
+The block works only in sessions that load this mod.
+
 ## Name a browser the mod cannot identify
 
 The mod finds each browser's profile in this computer's Chrome files. For a
@@ -93,7 +133,7 @@ browser it cannot find, give it a name:
   on another computer.
 
 With one such browser, the command names it at once. With several, it asks
-which one.
+which one. A name changes only the label: it does not unblock a browser.
 
 ## What the mod reads and keeps
 
@@ -128,9 +168,9 @@ first. A browser the mod has never seen shows as
 
 In auto mode, Desktop also refuses the mod's own call to list the browsers.
 The mod then uses the last list Claude itself got in that session. Until
-Claude has listed the browsers, a switch shows the old name, no profile line
-is added, and `/chrome-profile name` answers "No browsers are connected." Ask
-Claude to list the browsers first.
+Claude has listed the browsers, the mod blocks browser calls and asks Claude
+to list them, no profile line is added, and `/chrome-profile name` answers
+"No browsers are connected." Ask Claude to list the browsers first.
 
 ### Let Desktop read Chrome's files (untested)
 

@@ -1,7 +1,7 @@
 {
   "name": "chrome-profile",
-  "version": "0.1.1",
-  "description": "Shows Claude and you which Chrome profile, Google account and computer each Claude in Chrome browser is, so Claude can pick the right one for each task.",
+  "version": "0.2.0",
+  "description": "Shows Claude and you which Chrome profile, Google account and computer each Claude in Chrome browser is, so Claude can pick the right one for each task. Blocks browsers that are not on this computer.",
   "author": {
     "name": "lifebugz"
   },

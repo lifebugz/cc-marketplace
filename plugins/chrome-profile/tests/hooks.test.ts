@@ -124,9 +124,9 @@ describe('best effort: a failing source costs only its own fields', () => {
     [
       'leveldb',
       [
-        'Browser 1 (profile unknown) · a macOS computer',
-        'Browser 2 (profile unknown) · a Windows computer',
-        'Browser 3 (profile unknown) · a macOS computer',
+        'Browser 1 (profile unknown) · a macOS computer [blocked]',
+        'Browser 2 (profile unknown) · a Windows computer [blocked]',
+        'Browser 3 (profile unknown) · a macOS computer [blocked]',
       ],
     ],
   ]
@@ -152,9 +152,9 @@ describe('best effort: a failing source costs only its own fields', () => {
     })
 
     expect(labelsOf(await $.tool.call({ tool: LIST_TOOL }))).toEqual([
-      'Browser 1 (profile unknown) · a macOS computer',
-      'Browser 2 (profile unknown) · a Windows computer',
-      'Browser 3 (profile unknown) · a macOS computer',
+      'Browser 1 (profile unknown) · a macOS computer [blocked]',
+      'Browser 2 (profile unknown) · a Windows computer [blocked]',
+      'Browser 3 (profile unknown) · a macOS computer [blocked]',
     ])
   })
 })
