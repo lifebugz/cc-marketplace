@@ -624,9 +624,6 @@ export const register: Register = on => {
   }))
 
   on('tool.call', { tool: SELECT_TOOL }, async ($, e, next) => {
-    if (next.origin.plugin !== 'engine') {
-      return next(e)
-    }
     const deviceId = e['deviceId']
     const checked = await checkSelect($, deviceId)
     if ('deny' in checked) {
@@ -636,10 +633,13 @@ export const register: Register = on => {
     if (result.deny !== undefined || result.isError === true) {
       return result
     }
-    const isFirst = await markUsed($)
     if (lastSeen !== undefined && typeof deviceId === 'string') {
       lastSeen = withSelected(lastSeen, deviceId)
     }
+    if (next.origin.plugin !== 'engine') {
+      return result
+    }
+    const isFirst = await markUsed($)
     const described =
       lastSeen === undefined
         ? checked.described
@@ -660,11 +660,7 @@ export const register: Register = on => {
   }).catch(async (_$, e, next) => (next.called ? next(e) : { deny: UNCHECKED }))
 
   on('tool.call', { tool: CHROME_TOOL }, async ($, e, next) => {
-    if (
-      next.origin.plugin !== 'engine' ||
-      e.tool === LIST_TOOL ||
-      e.tool === SELECT_TOOL
-    ) {
+    if (e.tool === LIST_TOOL || e.tool === SELECT_TOOL) {
       return next(e)
     }
     const checked = e.tool === SWITCH_TOOL ? undefined : await checkInUse($)
@@ -672,6 +668,16 @@ export const register: Register = on => {
       return { deny: checked.deny }
     }
     const result = await next(e)
+    if (
+      e.tool === SWITCH_TOOL &&
+      result.deny === undefined &&
+      result.isError !== true
+    ) {
+      lastSeen = undefined
+    }
+    if (next.origin.plugin !== 'engine') {
+      return result
+    }
     if (result.isError === true) {
       return relabelledError($, result)
     }

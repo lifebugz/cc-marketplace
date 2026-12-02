@@ -190,7 +190,7 @@ describe('the line beside each prompt', () => {
 
 describe('calls that are not Claude’s', () => {
   test(
-    'another plugin’s browser call does not turn the line on',
+    'another plugin’s browser call is only checked: it does not turn the line on',
     {
       plugins: [
         {
@@ -219,7 +219,7 @@ describe('calls that are not Claude’s', () => {
       await submit($, 'one')
 
       expect(states.has('browserUsed')).toBe(false)
-      expect(mcpCalls).toEqual([])
+      expect(mcpCalls).toEqual(['list_connected_browsers'])
       expect(contexts).toEqual([[]])
     },
   )

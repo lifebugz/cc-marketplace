@@ -119,7 +119,10 @@ When the mod cannot check, because its list call fails or takes 5 seconds or
 more, it blocks the call too and tells Claude to list the browsers and try
 again. The list Claude gets then stands in for the mod's own.
 
-The block works only in sessions that load this mod.
+The block covers browser calls from Claude, its subagents and other mods. It
+works only in sessions that load this mod, and it does not check a mod that
+calls Claude in Chrome's server directly (`$.mcp.call`) instead of through
+its tools.
 
 ## Name a browser the mod cannot identify
 
@@ -170,7 +173,9 @@ In auto mode, Desktop also refuses the mod's own call to list the browsers.
 The mod then uses the last list Claude itself got in that session. Until
 Claude has listed the browsers, the mod blocks browser calls and asks Claude
 to list them, no profile line is added, and `/chrome-profile name` answers
-"No browsers are connected." Ask Claude to list the browsers first.
+"No browsers are connected." Ask Claude to list the browsers first. The mod
+checks each call against that list, so it does not see a browser you pick in
+`/chrome` after it: ask Claude to list the browsers again.
 
 ### Let Desktop read Chrome's files (untested)
 

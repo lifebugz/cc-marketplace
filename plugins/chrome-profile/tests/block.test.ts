@@ -122,6 +122,49 @@ describe('a browser not known to run on this computer is blocked', () => {
   })
 })
 
+describe('another plugin’s browser calls are checked too', () => {
+  test(
+    'its action on a blocked browser is refused, and its switch to one',
+    {
+      plugins: [
+        {
+          name: 'other',
+          register: (on): void => {
+            on('command.run', { command: 'browse' }, async $ => {
+              const acted = await $.tool.call({
+                tool: 'mcp__claude-in-chrome__navigate',
+                url: 'https://example.com',
+              })
+              const switched = await $.tool.call({
+                tool: 'mcp__claude-in-chrome__select_browser',
+                deviceId: 'cccccccc-0000-4000-8000-000000000003',
+              })
+              return {
+                text: `${acted.deny ?? 'ran'} | ${switched.deny ?? 'ran'}`,
+              }
+            })
+          },
+        },
+      ],
+    },
+    async ($, on) => {
+      const { toolCalls } = chrome(on, { listAnswer: listInUse(B) })
+
+      const answer = await $.command.run({
+        command: 'browse',
+        args: '',
+        origin: { kind: 'composer' },
+        presentation: { isFullscreen: true, columns: 120 },
+      })
+
+      expect(answer.text).toBe(
+        `${refusal(LABELS[1] ?? '')} | ${refusal(LABELS[2] ?? '')}`,
+      )
+      expect(toolCalls).toEqual([])
+    },
+  )
+})
+
 describe('a browser on this computer is not blocked', () => {
   test('its actions and a switch to it go through', async ($, on) => {
     const { toolCalls } = chrome(on)
@@ -164,6 +207,17 @@ describe('when the mod cannot check, it blocks', () => {
     expect(blocked.deny).toBe(LIST_FIRST)
     expect(after.deny).toBeUndefined()
     expect(toolCalls).toEqual([LIST_TOOL, NAVIGATE_TOOL])
+  })
+
+  test('after switch_browser, the list Claude got before no longer counts', async ($, on) => {
+    const { toolCalls } = chrome(on, { failing: ['bridge'] })
+
+    await $.tool.call({ tool: LIST_TOOL })
+    await $.tool.call({ tool: SWITCH_TOOL })
+    const result = await $.tool.call({ tool: NAVIGATE_TOOL, url: URL })
+
+    expect(result.deny).toBe(LIST_FIRST)
+    expect(toolCalls).toEqual([LIST_TOOL, SWITCH_TOOL])
   })
 
   test('a list that takes 5 seconds or more blocks the action', async ($, on) => {
