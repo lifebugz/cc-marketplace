@@ -77,6 +77,11 @@
         "name": "lifebugz"
       },
       "category": "productivity"
+    },
+    {
+      "name": "terraform-lsp",
+      "source": "./plugins/terraform-lsp",
+      "category": "development"
     }
   ]
 }
