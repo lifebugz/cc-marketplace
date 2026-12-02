@@ -61,6 +61,15 @@
       "description": "Shows Claude which Chrome profile, Google account and computer each Claude in Chrome browser is."
     },
     {
+      "name": "cashwarm",
+      "source": "./plugins/cashwarm",
+      "description": "Keeps the prompt cache of an idle conversation warm, shows when it expires, and counts what the refreshes cost against what they saved. Adds nothing to what Claude reads.",
+      "author": {
+        "name": "lifebugz"
+      },
+      "category": "productivity"
+    },
+    {
       "name": "title",
       "source": "./plugins/title",
       "description": "Adds /title: Haiku names the session from the conversation, or you type a name, and the session is renamed at once. Costs no context until you use it.",

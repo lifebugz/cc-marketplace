@@ -9,7 +9,7 @@
     "lint": "sh scripts/each-mod.sh lint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "sh scripts/each-mod.sh test",
+    "test": "sh scripts/each-mod.sh test && bun test scripts",
     "validate": "sh scripts/each-mod.sh validate",
     "check": "bun run types:check && bun run typecheck && bun run lint && bun run format:check && bun run test && bun run validate"
   },
