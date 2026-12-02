@@ -256,10 +256,10 @@ describe('labelOf: the profile part', () => {
     const remote = { os: 'Windows' }
 
     expect(labelOf(browser(2, remote), {})).toBe(
-      'Browser 2 (profile unknown) · another Windows computer',
+      'Browser 2 (profile unknown) · another Windows computer [blocked]',
     )
     expect(labelOf(browser(3, remote), {})).toBe(
-      'Browser 3 (profile unknown) · another Windows computer',
+      'Browser 3 (profile unknown) · another Windows computer [blocked]',
     )
   })
 
@@ -267,7 +267,7 @@ describe('labelOf: the profile part', () => {
     const names = { profile: 'Laptop work' }
 
     expect(labelOf(browser(2, { os: 'Windows' }), { names })).toBe(
-      'Laptop work (named by you) · another Windows computer',
+      'Laptop work (named by you) · another Windows computer [blocked]',
     )
     expect(labelOf(browser(1), { ...HERE, profile: WORK, names })).toBe(
       'Work (some.one@example.com) · Office Mac',
@@ -284,6 +284,26 @@ describe('labelOf: the profile part', () => {
     const profile = { ...WORK, name: 'The "Work" one' }
 
     expect(labelOf(browser(1), { ...HERE, profile })).not.toContain('"')
+  })
+})
+
+describe('labelOf: a browser not known to run here is marked blocked', () => {
+  test('one found here, or that Desktop puts here, is not marked', () => {
+    expect(labelOf(browser(1), { ...HERE, profile: WORK })).toBe(
+      'Work (some.one@example.com) · Office Mac',
+    )
+    expect(labelOf(browser(1, { onThisComputer: true }), HERE)).toBe(
+      'Browser 1 (profile unknown) · Office Mac',
+    )
+  })
+
+  test('a Mac not found here is marked, and so is any browser while the files are unread', () => {
+    expect(labelOf(browser(2), HERE)).toBe(
+      'Browser 2 (profile unknown) · another macOS computer [blocked]',
+    )
+    expect(labelOf(browser(2), { ...HERE, filesRead: false })).toBe(
+      'Browser 2 (profile unknown) · a macOS computer [blocked]',
+    )
   })
 })
 

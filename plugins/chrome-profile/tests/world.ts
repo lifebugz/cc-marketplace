@@ -21,6 +21,7 @@ export const LEVELDB = `${ROOT}/Default/Local Extension Settings/${EXT}`
 export const LIST_TOOL = 'mcp__claude-in-chrome__list_connected_browsers'
 export const SELECT_TOOL = 'mcp__claude-in-chrome__select_browser'
 export const NAVIGATE_TOOL = 'mcp__claude-in-chrome__navigate'
+export const SWITCH_TOOL = 'mcp__claude-in-chrome__switch_browser'
 export const A = 'aaaaaaaa-0000-4000-8000-000000000001'
 export const B = 'bbbbbbbb-0000-4000-8000-000000000002'
 export const C = 'cccccccc-0000-4000-8000-000000000003'
@@ -98,6 +99,7 @@ export interface WorldOptions {
   readonly listAnswer?: Readonly<ToolCallResult>
   /** What `select_browser` answers Claude, when not its usual success. */
   readonly selectAnswer?: Readonly<ToolCallResult>
+  readonly navigateAnswer?: Readonly<ToolCallResult>
   /** How long the mod's own list call waits on the mock clock before it answers. */
   readonly listDelayMs?: number
   /** What the store holds before the test. */
@@ -237,6 +239,9 @@ export function chrome(on: On, options: WorldOptions = {}): World {
         textResult(`Selected browser "${picked?.name ?? 'Browser 9'}".`)
       )
     }
+    if (e.tool === NAVIGATE_TOOL && options.navigateAnswer !== undefined) {
+      return options.navigateAnswer
+    }
     return textResult('ok')
   })
   return world
@@ -279,6 +284,28 @@ export function labelsOf(result: unknown): readonly unknown[] {
 
 export const LABELS = [
   'Work (some.one@example.com) · Office Mac',
-  'Browser 2 (profile unknown) · another Windows computer',
-  'Browser 3 (profile unknown) · another macOS computer',
+  'Browser 2 (profile unknown) · another Windows computer [blocked]',
+  'Browser 3 (profile unknown) · another macOS computer [blocked]',
 ]
+
+export const SCRATCH_CACHED = {
+  [C]: {
+    browser: 'Google Chrome',
+    userDataDir: ROOT,
+    profileDir: 'Profile 2',
+    name: 'Scratch',
+    seenAt: '2026-11-14T00:00:00.000Z',
+  },
+}
+export const SCRATCH_LABEL = 'Scratch (no account) · Office Mac'
+
+export function listInUse(deviceId?: string): ToolCallResult {
+  const list = LIST.map(({ deviceId: id, name, osPlatform, isLocal }) => ({
+    deviceId: id,
+    name,
+    osPlatform,
+    isLocal,
+    ...(id === deviceId ? { inUse: true } : {}),
+  }))
+  return textResult(JSON.stringify(list))
+}

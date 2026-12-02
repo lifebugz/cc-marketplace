@@ -21,6 +21,7 @@ export interface Description {
 }
 
 const DEVICE_MENTION = /"([^"]*)" \(deviceId ([0-9a-fA-F-]+)\)/g
+const ERROR_MENTION = /"([^"]*)" \(([^)]*)\) — deviceId: ([0-9a-fA-F-]+)/g
 const SELECTED = /^Selected browser ".*"\.$/s
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -119,6 +120,29 @@ export function relabelSentence(
       return description === undefined
         ? whole
         : `"${description.label}" (deviceId ${id})`
+    },
+  )
+}
+
+export function browsersInError(text: string): Listed[] {
+  return [...text.matchAll(ERROR_MENTION)].flatMap(([, name, os, deviceId]) =>
+    name === undefined || os === undefined || deviceId === undefined
+      ? []
+      : [{ deviceId, name, entry: { deviceId, name, osPlatform: os } }],
+  )
+}
+
+export function relabelError(
+  text: string,
+  descriptions: ReadonlyMap<string, Description>,
+): string {
+  return text.replace(
+    ERROR_MENTION,
+    (whole: string, _name: string, os: string, id: string) => {
+      const description = descriptions.get(id)
+      return description === undefined
+        ? whole
+        : `"${description.label}" (${os}) — deviceId: ${id}`
     },
   )
 }

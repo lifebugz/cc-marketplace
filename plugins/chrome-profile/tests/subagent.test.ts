@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  B,
+  A,
   LABELS,
   LIST_TOOL,
   NAVIGATE_TOOL,
@@ -42,11 +42,11 @@ describe('a subagent’s browser calls get the same labels as Claude’s', () =>
 
     const result = await $.tool.call({
       tool: SELECT_TOOL,
-      deviceId: B,
+      deviceId: A,
       agentId: AGENT,
     })
 
-    expect(result.text).toBe(`Selected browser "${LABELS[1] ?? ''}".`)
+    expect(result.text).toBe(`Selected browser "${LABELS[0] ?? ''}".`)
   })
 
   test('after its first call, Claude gets the line on the next prompt', async ($, on) => {

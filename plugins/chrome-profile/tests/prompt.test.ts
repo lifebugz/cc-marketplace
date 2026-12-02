@@ -3,21 +3,27 @@ import type { Engine } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  B,
+  A,
   C,
-  LABELS,
   LIST,
   LIST_TOOL,
   NAVIGATE_TOOL,
+  SCRATCH_CACHED,
+  SCRATCH_LABEL,
   SELECT_TOOL,
+  SWITCH_TOOL,
   chrome,
 } from './world'
 
 const URL = 'https://example.com'
 const LINE =
   'Connected Chrome profiles: Work (some.one@example.com) · Office Mac (also: web.one@example.com) [in use], ' +
-  'Browser 2 (profile unknown) · another Windows computer, ' +
-  'Browser 3 (profile unknown) · another macOS computer. Switch with select_browser.'
+  'Browser 2 (profile unknown) · another Windows computer [blocked], ' +
+  'Browser 3 (profile unknown) · another macOS computer [blocked]. Switch with select_browser.'
+const SCRATCH_IN_USE =
+  'Connected Chrome profiles: Work (some.one@example.com) · Office Mac (also: web.one@example.com), ' +
+  'Browser 2 (profile unknown) · another Windows computer [blocked], ' +
+  `${SCRATCH_LABEL} [in use]. Switch with select_browser.`
 const ONE_BROWSER = {
   result: [{ type: 'text', text: JSON.stringify(LIST.slice(0, 1)) }],
   text: '',
@@ -52,23 +58,26 @@ describe('the session’s first browser call', () => {
     expect(states.get('browserUsed')).toBe(true)
   })
 
-  test('later browser calls carry nothing and list nothing', async ($, on) => {
+  test('later browser calls carry nothing, and each lists once to be checked', async ($, on) => {
     const { mcpCalls } = chrome(on)
 
     await $.tool.call({ tool: NAVIGATE_TOOL, url: URL })
     const second = await $.tool.call({ tool: NAVIGATE_TOOL, url: URL })
 
     expect(second.context).toBeUndefined()
-    expect(mcpCalls).toEqual(['list_connected_browsers'])
+    expect(mcpCalls).toEqual([
+      'list_connected_browsers',
+      'list_connected_browsers',
+    ])
   })
 
   test('a first switch carries the list beside its label, from one list call', async ($, on) => {
-    const { mcpCalls } = chrome(on)
+    const { mcpCalls } = chrome(on, { seed: { devices: SCRATCH_CACHED } })
 
-    const result = await $.tool.call({ tool: SELECT_TOOL, deviceId: B })
+    const result = await $.tool.call({ tool: SELECT_TOOL, deviceId: C })
 
-    expect(result.context).toEqual([LINE])
-    expect(result.text).toBe(`Selected browser "${LABELS[1] ?? ''}".`)
+    expect(result.context).toEqual([SCRATCH_IN_USE])
+    expect(result.text).toBe(`Selected browser "${SCRATCH_LABEL}".`)
     expect(mcpCalls).toEqual(['list_connected_browsers'])
   })
 
@@ -93,7 +102,7 @@ describe('the session’s first browser call', () => {
   test('a call that failed does not count', async ($, on) => {
     const { states } = chrome(on, { selectAnswer: FAILED })
 
-    await $.tool.call({ tool: SELECT_TOOL, deviceId: B })
+    await $.tool.call({ tool: SELECT_TOOL, deviceId: A })
 
     expect(states.has('browserUsed')).toBe(false)
   })
@@ -140,7 +149,7 @@ describe('the line beside each prompt', () => {
   test('a list that fails gives no line, and the prompt still goes in', async ($, on) => {
     const { contexts, mcpCalls } = chrome(on, { failing: ['bridge'] })
 
-    await $.tool.call({ tool: NAVIGATE_TOOL, url: URL })
+    await $.tool.call({ tool: SWITCH_TOOL })
     const entered = await submit($, 'one')
 
     expect(entered.text).toBe('one')
@@ -181,7 +190,7 @@ describe('the line beside each prompt', () => {
 
 describe('calls that are not Claude’s', () => {
   test(
-    'another plugin’s browser call does not turn the line on',
+    'another plugin’s browser call is only checked: it does not turn the line on',
     {
       plugins: [
         {
@@ -210,7 +219,7 @@ describe('calls that are not Claude’s', () => {
       await submit($, 'one')
 
       expect(states.has('browserUsed')).toBe(false)
-      expect(mcpCalls).toEqual([])
+      expect(mcpCalls).toEqual(['list_connected_browsers'])
       expect(contexts).toEqual([[]])
     },
   )
@@ -218,19 +227,15 @@ describe('calls that are not Claude’s', () => {
 
 describe('when the mod cannot list the browsers itself', () => {
   test('the line comes from the list Claude last got, with its switch in use', async ($, on) => {
-    const { contexts } = chrome(on, { failing: ['bridge'] })
+    const { contexts } = chrome(on, {
+      failing: ['bridge'],
+      seed: { devices: SCRATCH_CACHED },
+    })
 
-    await $.tool.call({ tool: NAVIGATE_TOOL, url: URL })
     await $.tool.call({ tool: LIST_TOOL })
     await $.tool.call({ tool: SELECT_TOOL, deviceId: C })
     await submit($, 'one')
 
-    expect(contexts).toEqual([
-      [
-        'Connected Chrome profiles: Work (some.one@example.com) · Office Mac (also: web.one@example.com), ' +
-          'Browser 2 (profile unknown) · another Windows computer, ' +
-          'Browser 3 (profile unknown) · another macOS computer [in use]. Switch with select_browser.',
-      ],
-    ])
+    expect(contexts).toEqual([[SCRATCH_IN_USE]])
   })
 })

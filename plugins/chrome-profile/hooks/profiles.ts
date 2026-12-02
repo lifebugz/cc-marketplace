@@ -267,7 +267,9 @@ export function machineOf(browser: Browser, known: Known): Machine {
  * `"`, because the list's sentence and each switch result quote it.
  */
 export function labelOf(browser: Browser, known: Known): string {
-  return `${profilePart(browser, known)} · ${machineOf(browser, known).name}`.replaceAll(
+  const machine = machineOf(browser, known)
+  const blocked = machine.isThisComputer ? '' : ' [blocked]'
+  return `${profilePart(browser, known)} · ${machine.name}${blocked}`.replaceAll(
     '"',
     "'",
   )

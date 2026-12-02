@@ -1,12 +1,19 @@
-import type { EngineInterface, FsEntry, Register } from 'claude-code'
+import type {
+  EngineInterface,
+  FsEntry,
+  Register,
+  ToolCallResult,
+} from 'claude-code'
 
 import type { ProfileCommand } from './command'
 import { USAGE, chooser, parseCommand, pickedIndex } from './command'
 import type { Description, Listed, ParsedList } from './context'
 import {
+  browsersInError,
   joinedText,
   parseList,
   profileLine,
+  relabelError,
   relabelSelected,
   rewriteList,
   toBrowser,
@@ -31,6 +38,7 @@ import {
 const CHROME_TOOL = /^mcp__claude-in-chrome__/
 const LIST_TOOL = 'mcp__claude-in-chrome__list_connected_browsers'
 const SELECT_TOOL = 'mcp__claude-in-chrome__select_browser'
+const SWITCH_TOOL = 'mcp__claude-in-chrome__switch_browser'
 const EXTENSION_ID = 'fcoeoabgfenejglbffodgkkbkcdhcgfn'
 const CHROME_DATA = 'Library/Application Support/Google/Chrome'
 const BROWSER = 'Google Chrome'
@@ -39,7 +47,10 @@ const READ_LIMIT = 4194304
 const PROFILE_FOLDER = /^(Default|Profile \d+)$/
 const LEVELDB_FILE = /\.(ldb|log)$/
 const LINE_LIMIT_MS = 1000
+const CHECK_LIMIT_MS = 5000
 const TIMED_OUT = Symbol('timed out')
+const UNCHECKED =
+  'chrome-profile blocked this call: it could not check which browser the call goes to. Call list_connected_browsers, then try again.'
 
 interface Resolved {
   readonly profiles: ReadonlyMap<string, ProfileFacts>
@@ -60,6 +71,9 @@ interface FolderRead {
   readonly device?: { readonly deviceId: string; readonly seq: bigint }
   readonly isReadable: boolean
 }
+
+type Checked =
+  { readonly deny: string } | { readonly described: readonly Described[] }
 
 let resolved: Resolved | undefined
 const resolvedIds = new Set<string>()
@@ -299,9 +313,9 @@ async function resolveProfiles($: EngineInterface): Promise<Resolved> {
 
 async function describeAll(
   $: EngineInterface,
-  parsed: ParsedList,
+  browsers: readonly Listed[],
 ): Promise<readonly Described[]> {
-  const ids = parsed.browsers.map(listed => listed.deviceId)
+  const ids = browsers.map(listed => listed.deviceId)
   let current = resolved
   if (current === undefined || ids.some(id => !resolvedIds.has(id))) {
     current = await resolveProfiles($)
@@ -311,7 +325,7 @@ async function describeAll(
     }
   }
   const names = parseNames(await storeGet($, 'names'))
-  return parsed.browsers.map((listed, index) => {
+  return browsers.map((listed, index) => {
     const browser = toBrowser(listed, index + 1)
     const profile = mergeProfile(
       current.profiles.get(listed.deviceId),
@@ -351,6 +365,22 @@ function descriptionsOf(
   )
 }
 
+async function relabelledError(
+  $: EngineInterface,
+  result: Readonly<Extract<ToolCallResult, { readonly isError: true }>>,
+): Promise<ToolCallResult> {
+  const error = typeof result.result === 'string' ? result.result : result.text
+  const browsers = error === undefined ? [] : browsersInError(error)
+  if (error === undefined || browsers.length === 0) {
+    return result
+  }
+  const text = relabelError(
+    error,
+    descriptionsOf(await describeAll($, browsers)),
+  )
+  return { ...result, result: text, text }
+}
+
 async function listBrowsers(
   $: EngineInterface,
 ): Promise<ParsedList | undefined> {
@@ -377,7 +407,7 @@ async function listDescribed(
   $: EngineInterface,
 ): Promise<readonly Described[] | undefined> {
   const parsed = await listBrowsers($)
-  return parsed === undefined ? undefined : describeAll($, parsed)
+  return parsed === undefined ? undefined : describeAll($, parsed.browsers)
 }
 
 /** True for the one call that marks the browser as used in this session. */
@@ -429,29 +459,66 @@ async function isBrowserUsed($: EngineInterface): Promise<boolean> {
   }
 }
 
-/** The profile line, or undefined when listing the browsers fails or takes `LINE_LIMIT_MS` or more. */
-async function lineWithinLimit(
+async function describedWithin(
   $: EngineInterface,
-): Promise<string | undefined> {
-  const line = listDescribed($).then(lineOf, (error: unknown) => {
-    logError($, 'no profile line for this prompt', error)
+  limitMs: number,
+): Promise<readonly Described[] | undefined> {
+  const described = listDescribed($).catch((error: unknown) => {
+    logError($, 'could not describe the browsers', error)
     return undefined
   })
   const stop = new AbortController()
-  const late = $.clock.sleep(LINE_LIMIT_MS, { signal: stop.signal }).then(
+  const late = $.clock.sleep(limitMs, { signal: stop.signal }).then(
     (): typeof TIMED_OUT => TIMED_OUT,
-    async () => line,
+    async () => described,
   )
-  const first = await Promise.race([line, late])
+  const first = await Promise.race([described, late])
   stop.abort()
   if (first === TIMED_OUT) {
-    log(
-      $,
-      `listing the browsers took ${String(LINE_LIMIT_MS)} ms or more, so this prompt has no profile line`,
-    )
+    log($, `listing the browsers took ${String(limitMs)} ms or more`)
     return undefined
   }
   return first
+}
+
+function isAllowed(item: Described): boolean {
+  return machineOf(item.browser, item.known).isThisComputer
+}
+
+function verdict(described: readonly Described[], target: Described): Checked {
+  if (isAllowed(target)) {
+    return { described }
+  }
+  const allowed = described
+    .filter(isAllowed)
+    .map(item => `"${item.label}" (deviceId ${item.listed.deviceId})`)
+  const instead =
+    allowed.length === 0
+      ? 'No connected browser is known to run on this computer.'
+      : `Use select_browser with a browser on this computer: ${allowed.join(', ')}.`
+  return {
+    deny: `chrome-profile blocked this call: "${target.label}" is not known to run on this computer, and only browsers on this computer may be used. ${instead}`,
+  }
+}
+
+async function checkSelect(
+  $: EngineInterface,
+  deviceId: unknown,
+): Promise<Checked> {
+  const described = await describedWithin($, CHECK_LIMIT_MS)
+  const target = described?.find(item => item.listed.deviceId === deviceId)
+  return described === undefined || target === undefined
+    ? { deny: UNCHECKED }
+    : verdict(described, target)
+}
+
+async function checkInUse($: EngineInterface): Promise<Checked> {
+  const described = await describedWithin($, CHECK_LIMIT_MS)
+  if (described === undefined) {
+    return { deny: UNCHECKED }
+  }
+  const inUse = described.find(item => item.browser.inUse === true)
+  return inUse === undefined ? { described } : verdict(described, inUse)
 }
 
 async function choose(
@@ -483,7 +550,7 @@ async function nameBrowser(
   if (parsed === undefined || parsed.browsers.length === 0) {
     return 'No browsers are connected.'
   }
-  const described = await describeAll($, parsed)
+  const described = await describeAll($, parsed.browsers)
   const isProfile = command.kind === 'name'
   const candidates = described.filter(item =>
     isProfile
@@ -546,7 +613,7 @@ export const register: Register = on => {
     if (!(await isBrowserUsed($))) {
       return next(e)
     }
-    const line = await lineWithinLimit($)
+    const line = lineOf(await describedWithin($, LINE_LIMIT_MS))
     return next(
       line === undefined ? e : { ...e, context: [...(e.context ?? []), line] },
     )
@@ -557,20 +624,27 @@ export const register: Register = on => {
   }))
 
   on('tool.call', { tool: SELECT_TOOL }, async ($, e, next) => {
-    if (next.origin.plugin !== 'engine') {
-      return next(e)
+    const deviceId = e['deviceId']
+    const checked = await checkSelect($, deviceId)
+    if ('deny' in checked) {
+      return { deny: checked.deny }
     }
     const result = await next(e)
     if (result.deny !== undefined || result.isError === true) {
       return result
     }
-    const isFirst = await markUsed($)
-    const deviceId = e['deviceId']
     if (lastSeen !== undefined && typeof deviceId === 'string') {
       lastSeen = withSelected(lastSeen, deviceId)
     }
-    const described = await listDescribed($)
-    const picked = described?.find(item => item.listed.deviceId === deviceId)
+    if (next.origin.plugin !== 'engine') {
+      return result
+    }
+    const isFirst = await markUsed($)
+    const described =
+      lastSeen === undefined
+        ? checked.described
+        : await describeAll($, lastSeen.browsers)
+    const picked = described.find(item => item.listed.deviceId === deviceId)
     const blocks =
       picked === undefined
         ? undefined
@@ -583,29 +657,40 @@ export const register: Register = on => {
     return line === undefined
       ? relabelled
       : { ...relabelled, context: [...(result.context ?? []), line] }
-  }).catch(async (_$, e, next) => next(e))
+  }).catch(async (_$, e, next) => (next.called ? next(e) : { deny: UNCHECKED }))
 
   on('tool.call', { tool: CHROME_TOOL }, async ($, e, next) => {
-    if (
-      next.origin.plugin !== 'engine' ||
-      e.tool === LIST_TOOL ||
-      e.tool === SELECT_TOOL
-    ) {
+    if (e.tool === LIST_TOOL || e.tool === SELECT_TOOL) {
       return next(e)
+    }
+    const checked = e.tool === SWITCH_TOOL ? undefined : await checkInUse($)
+    if (checked !== undefined && 'deny' in checked) {
+      return { deny: checked.deny }
     }
     const result = await next(e)
     if (
-      result.deny !== undefined ||
-      result.isError === true ||
-      !(await markUsed($))
+      e.tool === SWITCH_TOOL &&
+      result.deny === undefined &&
+      result.isError !== true
     ) {
+      lastSeen = undefined
+    }
+    if (next.origin.plugin !== 'engine') {
       return result
     }
-    const line = lineOf(await listDescribed($))
+    if (result.isError === true) {
+      return relabelledError($, result)
+    }
+    if (result.deny !== undefined || !(await markUsed($))) {
+      return result
+    }
+    const line = lineOf(
+      checked === undefined ? await listDescribed($) : checked.described,
+    )
     return line === undefined
       ? result
       : { ...result, context: [...(result.context ?? []), line] }
-  }).catch(async (_$, e, next) => next(e))
+  }).catch(async (_$, e, next) => (next.called ? next(e) : { deny: UNCHECKED }))
 
   on('tool.call', { tool: LIST_TOOL }, async ($, e, next) => {
     if (next.origin.plugin !== 'engine') {
@@ -623,7 +708,7 @@ export const register: Register = on => {
     lastSeen = parsed
     const blocks = rewriteList(
       parsed,
-      descriptionsOf(await describeAll($, parsed)),
+      descriptionsOf(await describeAll($, parsed.browsers)),
     )
     return { ...result, result: blocks, text: joinedText(blocks) }
   }).catch(async (_$, e, next) => next(e))
