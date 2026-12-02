@@ -1,0 +1,33 @@
+{
+  "name": "cashwarm",
+  "version": "0.1.0",
+  "description": "Keeps the prompt cache of an idle conversation warm, shows when it expires, and counts what the refreshes cost against what they saved. Adds nothing to what Claude reads.",
+  "author": {
+    "name": "lifebugz"
+  },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "enabled": {
+      "type": "boolean",
+      "title": "Refresh the cache",
+      "description": "Refresh the prompt cache just before it expires. Off: cashwarm only shows the cache's state.",
+      "default": true
+    },
+    "leadMinutes": {
+      "type": "number",
+      "title": "Refresh lead (minutes)",
+      "description": "How long before the cache expires a refresh is sent. Held to 1 minute on a 5 minute cache.",
+      "default": 5,
+      "min": 1,
+      "max": 30
+    },
+    "windowHours": {
+      "type": "number",
+      "title": "Refresh window (hours)",
+      "description": "How long after your last message the cache is kept warm.",
+      "default": 12,
+      "min": 0.1,
+      "max": 24
+    }
+  }
+}
