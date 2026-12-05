@@ -79,6 +79,15 @@
       "category": "productivity"
     },
     {
+      "name": "agent-models",
+      "source": "./plugins/agent-models",
+      "description": "Shows the model and effort of each agent in the agent list, as a colored chip and a meter on its row.",
+      "author": {
+        "name": "lifebugz"
+      },
+      "category": "productivity"
+    },
+    {
       "name": "terraform-lsp",
       "source": "./plugins/terraform-lsp",
       "category": "development"
