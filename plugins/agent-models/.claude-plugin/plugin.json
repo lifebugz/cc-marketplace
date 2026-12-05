@@ -1,0 +1,8 @@
+{
+  "name": "agent-models",
+  "version": "0.1.0",
+  "description": "Shows the model and effort of each agent in the agent list, as a colored chip and a meter on its row.",
+  "author": {
+    "name": "lifebugz"
+  }
+}
