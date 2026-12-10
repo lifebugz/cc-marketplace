@@ -2,7 +2,9 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import type { Chat, Named } from '../hooks/calls'
 import {
+  answerKey,
   answerOf,
+  answererOf,
   beatOf,
   callOf,
   dirOf,
@@ -81,6 +83,7 @@ describe('the one-line summary of a refresh of every open chat', () => {
     const answers: Named[] = [
       refreshed(0.07, 'taxes', 'home'),
       { state: 'missed', usd: 1.2, ...chat('api', 'web') },
+      { state: 'reset', usd: 0.02, ...chat('', 'old') },
       unpaid('gone', 'a', 'x'),
       unpaid('unfinished', 'b', 'x'),
       unpaid('failed', 'c', 'x'),
@@ -88,7 +91,7 @@ describe('the one-line summary of a refresh of every open chat', () => {
     ]
 
     expect(summaryOf(answers, [])).toBe(
-      'refreshed 1 chat ≈ $0.07 (taxes [home]) · 1 found the cache gone ≈ $1.20 (api [web]) · 1 failed (c [x]) · 1 not available (d [x]) · 1 cache gone (a [x]) · 1 no finished turn (b [x])',
+      'refreshed 1 chat ≈ $0.07 (taxes [home]) · 1 found the cache gone ≈ $1.20 (api [web]) · 1 reset during the refresh ≈ $0.02 (old) · 1 failed (c [x]) · 1 not available (d [x]) · 1 cache gone (a [x]) · 1 no finished turn (b [x])',
     )
   })
 
@@ -157,6 +160,15 @@ describe('the line for one chat', () => {
     )
   })
 
+  test('gives the cost of a refresh that the conversation did not keep', () => {
+    expect(resultText({ state: 'missed', usd: 1.2 }, '19:12')).toBe(
+      'the refresh found the cache gone and re-wrote the conversation ≈ $1.20',
+    )
+    expect(resultText({ state: 'reset', usd: 0.0208 }, '19:12')).toBe(
+      'the conversation was reset during the refresh ≈ $0.02',
+    )
+  })
+
   test('gives the reason when no refresh was sent', () => {
     expect(resultText({ state: 'cold', usd: 0 }, '19:12')).toBe(
       'not refreshed: the cache is cold, a refresh would re-write the whole conversation',
@@ -219,12 +231,20 @@ describe('the folder of a chat', () => {
       '/Users/samantha/shop',
     )
     expect(dirOf('/srv/shop', '/Users/sam')).toBe('/srv/shop')
+    expect(dirOf('/Users/sam', '/Users/sam')).toBe('~')
     expect(dirOf('/srv/shop', undefined)).toBe('/srv/shop')
     expect(dirOf('/srv/shop', '')).toBe('/srv/shop')
   })
 })
 
 describe('what the store holds', () => {
+  test('keeps each answer under its call and its session', () => {
+    const key = answerKey({ id: 'asker:7', at: START }, 'session-two')
+
+    expect(key).toBe('answer:asker:7/session-two')
+    expect(answererOf(key)).toBe('session-two')
+  })
+
   test('reads a call and an answer back', () => {
     const answer = {
       id: 'a',

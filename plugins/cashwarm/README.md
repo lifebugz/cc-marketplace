@@ -142,19 +142,24 @@ A refresh on demand is sent whenever the cache is still warm. It does not ask
 whether refreshing is on, whether the window or the cap is reached, or whether
 the model has a list price (such a refresh is counted as $0.00, beside what
 Claude Code's own cost ledger says). It is counted like every other refresh.
-It is one refresh: it starts no schedule of its own.
+It is one refresh: it starts no schedule of its own, and when it fails it
+takes nothing from the three tries of the automatic refresh.
+
+A refresh that was paid for but did not keep the cache is shown with its cost:
+`found the cache gone`, or `reset during the refresh` when the conversation
+was cleared or compacted while the refresh ran.
 
 No refresh is sent, and the line says why, in these cases:
 
-| The line says           | When                                                             | Why no refresh                                                    |
-| :---------------------- | :--------------------------------------------------------------- | :---------------------------------------------------------------- |
-| cold                    | the cache expired, or has under 30 seconds left                  | a refresh would write the whole conversation again                |
-| cache gone              | an earlier refresh found the cache gone                          | the same cost as cold                                             |
-| no finished turn        | no turn has finished, or an interrupted turn added more than 10% | a refresh can only re-send up to the last finished turn           |
-| only one request so far | the chat has sent one request (one short exchange, no tool call) | measured: that refresh reads about half and writes the rest again |
-| busy                    | a request of the chat is in flight, or a refresh is running      | that request refreshes the cache itself                           |
-| already fresh           | the cache was warmed less than a minute ago                      | nothing to gain; asking twice in a row pays once                  |
-| nothing cached          | the chat has no reply yet                                        | there is nothing to refresh                                       |
+| The line says                  | When                                                                                                                                                           | Why no refresh                                                    |
+| :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------- |
+| cold                           | the cache expired, or has under 30 seconds left                                                                                                                | a refresh would write the whole conversation again                |
+| cache gone                     | an earlier refresh found the cache gone                                                                                                                        | the same cost as cold                                             |
+| no finished turn               | no turn has finished, or an interrupted turn added more than 10%                                                                                               | a refresh can only re-send up to the last finished turn           |
+| only one request on this cache | the chat has sent one request since its cache began: one short exchange with no tool call, or the first request after `/clear`, a compaction or a model switch | measured: that refresh reads about half and writes the rest again |
+| busy                           | a request of the chat is in flight, or a refresh is running                                                                                                    | that request refreshes the cache itself                           |
+| already fresh                  | the cache was warmed less than a minute ago                                                                                                                    | nothing to gain; asking twice in a row pays once                  |
+| nothing cached                 | the chat has no reply yet                                                                                                                                      | there is nothing to refresh                                       |
 
 "Every open chat" means every running Claude Code session that draws cashwarm
 (terminal, VS Code, Desktop). The asking session writes one call into the
@@ -255,7 +260,9 @@ folder, in `log/`.
   Claude Code 2.1.341 with a single short exchange and no tool call: the
   refresh read 31,417 tokens and wrote 31,169 again, 6.5 times the cost of a
   normal refresh. A refresh on demand refuses that case. The automatic refresh
-  still sends it, counts it as a miss and stops, as it did in 0.1.0.
+  still sends it, counts it as a miss and stops, as it did in 0.1.0. The first
+  request after `/clear`, a compaction or a model switch is refused the same
+  way; whether a refresh there would really miss was not measured.
 - **After an interrupted turn**, a refresh can only re-send the conversation up
   to the last finished turn. If the interrupted turn added more than 10% to
   the cache, cashwarm does not refresh until a turn finishes.

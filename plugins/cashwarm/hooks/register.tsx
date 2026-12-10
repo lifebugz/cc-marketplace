@@ -11,15 +11,7 @@ import type { GapRecord, Look, Period, Track, Ttl } from '../types'
 
 import type { BandActions } from './band'
 import { bandRow } from './band'
-import type {
-  Answer,
-  AnswerState,
-  Beat,
-  Call,
-  Chat,
-  Result,
-  Titles,
-} from './calls'
+import type { Answer, Beat, Call, Chat, Ending, Titles } from './calls'
 import {
   ANSWER_KEEP_MS,
   ANSWER_KEY_PREFIX,
@@ -27,7 +19,9 @@ import {
   CALL_KEY,
   OPEN_KEY_PREFIX,
   TITLE_ROWS,
+  answerKey,
   answerOf,
+  answererOf,
   beatOf,
   callOf,
   isBeating,
@@ -68,6 +62,7 @@ import {
   abandoned,
   afterLostRefresh,
   afterMain,
+  afterDemandRefresh,
   afterRefresh,
   afterRewind,
   afterTurn,
@@ -126,14 +121,14 @@ const SUMMARY_AFTER_MS = 12 * 1000
 const HEADLESS_WAIT_MS = 9 * 1000
 const TITLE_READ_MS = 5 * 1000
 const RESULT_SHOWN_MS = 10 * 1000
-const STATE_OF: Readonly<Record<Done['outcome'], AnswerState>> = {
+const STATE_OF: Readonly<Record<Done['outcome'], Ending['state']>> = {
   warm: 'refreshed',
   miss: 'missed',
   retry: 'failed',
   error: 'failed',
   unavailable: 'unavailable',
-  overtaken: 'busy',
-  'after-reset': 'nothing',
+  overtaken: 'refreshed',
+  'after-reset': 'reset',
 }
 const SLEEP_GAP_MS = 30 * 1000
 const AWAKE_BEFORE_REFRESH_MS = 60 * 1000
@@ -170,6 +165,7 @@ let mainRequests = 0
 let isRefreshing = false
 let servedCallId: string | undefined
 let lastBeatAt: number | undefined
+let hasEnded = false
 let titles: Titles = {}
 let dir = ''
 let isChatStale = true
@@ -709,7 +705,10 @@ async function sendRefresh($: EngineInterface, by: AskedBy): Promise<Done> {
     if (current === null) {
       return null
     }
-    const refreshed = afterRefresh(current, result)
+    const refreshed =
+      by === 'timer'
+        ? afterRefresh(current, result)
+        : afterDemandRefresh(current, result)
     outcome = refreshed.outcome
     usd = refreshed.usd
     return refreshed.track
@@ -741,7 +740,7 @@ async function refresh($: EngineInterface, by: AskedBy): Promise<Done> {
 async function warmOnDemand(
   $: EngineInterface,
   by: 'you' | 'all',
-): Promise<Result> {
+): Promise<Ending> {
   const now = await $.clock.now()
   const current = await read($, track)
   const refusal = refusalNow(current, now, mainRequests > 0 || isRefreshing)
@@ -769,7 +768,7 @@ async function warmNow($: EngineInterface): Promise<void> {
     const result = await warmOnDemand($, 'you')
     say($, resultText(result, await warmUntil($)))
   } catch (error) {
-    say($, `the refresh could not be sent: ${reasonOf(error)}`)
+    say($, `the refresh did not finish: ${reasonOf(error)}`)
   }
 }
 
@@ -815,10 +814,12 @@ async function chatOf($: EngineInterface): Promise<Chat> {
 function retitle(): void {
   isChatStale = true
   lastBeatAt = undefined
+  hasEnded = false
 }
 
 async function beat($: EngineInterface, now: number): Promise<void> {
-  if (lastBeatAt !== undefined && now - lastBeatAt < BEAT_MS) {
+  const isDue = lastBeatAt === undefined || now - lastBeatAt >= BEAT_MS
+  if (hasEnded || !isDue) {
     return
   }
   lastBeatAt = now
@@ -854,7 +855,7 @@ async function gather($: EngineInterface, call: Call): Promise<Tally> {
     const answer = answerOf(await $.store.get(key))
     if (answer?.id === call.id) {
       answers.push(answer)
-      answered.add(key.slice(ANSWER_KEY_PREFIX.length))
+      answered.add(answererOf(key))
     }
     if (
       answer === undefined ||
@@ -897,7 +898,7 @@ async function serveCall($: EngineInterface, now: number): Promise<boolean> {
     return false
   }
   servedCallId = call.id
-  const key = `${ANSWER_KEY_PREFIX}${await $.session.id()}`
+  const key = answerKey(call, await $.session.id())
   const working: Answer = {
     id: call.id,
     at: now,
@@ -988,6 +989,9 @@ export const register: Register = (on, options) => {
   settings = base
 
   on('session.start', async ($, e, next) => {
+    if ((await $.session.surfaces()).length > 0) {
+      await start($)
+    }
     await $.command.register({
       name: PANE,
       description:
@@ -1002,9 +1006,6 @@ export const register: Register = (on, options) => {
         'Refresh the cache of every open chat once and print a summary; made for claude -p',
       isHidden: true,
     })
-    if ((await $.session.surfaces()).length > 0) {
-      await start($)
-    }
     return next(e)
   })
 
@@ -1016,7 +1017,10 @@ export const register: Register = (on, options) => {
     const call = await askAll($)
     await $.clock.sleep(HEADLESS_WAIT_MS)
     const tally = await gather($, call)
-    return { text: reportOf(tally.answers, tally.silent) }
+    return {
+      text: reportOf(tally.answers, tally.silent),
+      isTextDisplayOnly: true,
+    }
   })
 
   on('command.run', { command: PANE }, async ($, e) => {
@@ -1158,7 +1162,7 @@ export const register: Register = (on, options) => {
 
   on('session.end', async ($, e, next) => {
     await endGap($, e.reason)
-    lastBeatAt = undefined
+    hasEnded = true
     await $.store.delete(`${OPEN_KEY_PREFIX}${e.sessionId}`)
     return next(e)
   })

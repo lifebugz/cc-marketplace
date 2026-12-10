@@ -5,6 +5,7 @@ import type { Settings } from '../hooks/plan'
 import { judge } from '../hooks/plan'
 import type { MainResponse, RefreshResult } from '../hooks/track'
 import {
+  afterDemandRefresh,
   afterMain,
   afterRefresh,
   afterRewind,
@@ -173,6 +174,36 @@ describe('a refresh on demand', () => {
     expect(refreshed.outcome).toBe('warm')
     expect(refreshed.track.halt).toBe(null)
     expect(stopOf(refreshed.track, ON, idle + MINUTE)).toBe('wait')
+  })
+
+  test('that fails takes nothing from the three tries of the schedule', () => {
+    const failure: RefreshResult = {
+      ...refresh(idle, 0),
+      reply: 'api-error',
+      tokens: { input: 0, output: 0, read: 0, write5m: 0, write1h: 0 },
+    }
+    const twice = afterRefresh(
+      afterRefresh(secondTurn(ON), failure).track,
+      failure,
+    ).track
+    const onDemand = afterDemandRefresh(twice, failure)
+    const scheduled = afterRefresh(twice, failure)
+
+    expect(scheduled.outcome).toBe('error')
+    expect(scheduled.track.halt).toBe('error')
+    expect(onDemand.outcome).toBe('retry')
+    expect(onDemand.track.halt).toBe(null)
+    expect(onDemand.track.failures).toBe(2)
+    expect(onDemand.track.retryAt).toBe(twice.retryAt)
+    expect(onDemand.track.pendingSince).toBe(null)
+  })
+
+  test('that works is settled like a scheduled one', () => {
+    const track = secondTurn(ON)
+
+    expect(afterDemandRefresh(track, refresh(idle, PREFIX))).toEqual(
+      afterRefresh(track, refresh(idle, PREFIX)),
+    )
   })
 
   test('is refused as cold once the cache expired, and in its last 30 seconds', () => {

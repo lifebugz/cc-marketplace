@@ -892,9 +892,88 @@ describe('/cashwarm now', () => {
 
     expect(seen.prompts).toEqual([])
     expect(seen.barToasts.at(-1)?.text).toBe(
-      'not refreshed: one request so far, a refresh would re-write about half of the conversation',
+      'not refreshed: one request on this cache so far, a refresh would re-write about half of it',
     )
     expect(gaps(seen.stored)).toEqual([])
+  })
+
+  test('leaves the automatic refreshes alone when it fails three times', async ($, on) => {
+    const seen = world(on)
+    const failure = {
+      isAnswered: false,
+      reason: 'api-error',
+      status: 529,
+      error: 'overloaded',
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+      },
+    } as const
+    seen.replies.push(failure, failure, failure)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    for (let tries = 0; tries < 3; tries += 1) {
+      await $.command.run(NOW)
+      await wait(seen.clock, 0)
+      expect(seen.barToasts.at(-1)?.text).toBe('the refresh failed')
+    }
+    expect(seen.prompts).toHaveLength(3)
+    expect(lastStatus(seen.statuses)).not.toContain('stopped')
+
+    await wait(seen.clock, 46 * MINUTE)
+    expect(seen.prompts).toHaveLength(4)
+    expect(lastStatus(seen.statuses)).toMatch(/\u25cf warm \d+m \u00b7 expires/)
+  })
+
+  test('says what a refresh cost that found the cache gone', async ($, on) => {
+    const seen = world(on)
+    seen.replies.push(warmReply(30_000))
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    await $.command.run(NOW)
+    await wait(seen.clock, 0)
+
+    expect(seen.barToasts.at(-1)?.text).toMatch(
+      /^the refresh found the cache gone and re-wrote the conversation \u2248 \$0\.\d+$/,
+    )
+    expect(gaps(seen.stored)[0]?.misses).toBe(1)
+  })
+
+  test('says what a refresh cost that a new request overtook', async ($, on) => {
+    const seen = world(on, { slowForkMs: 30 * 1000 })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    await $.command.run(NOW)
+    await wait(seen.clock, 1000)
+    await ask($)
+    await wait(seen.clock, 30 * 1000)
+
+    expect(seen.prompts).toHaveLength(1)
+    expect(seen.barToasts.at(-1)?.text).toBe(
+      `refreshed \u2248 ${warmForkCost()} \u00b7 warm until ${hhmm(70 * MINUTE + 1000)}`,
+    )
+  })
+
+  test('says what a refresh cost when the conversation was reset meanwhile', async ($, on) => {
+    const seen = world(on, { slowForkMs: 30 * 1000 })
+    on('session.compact', (_$, e) => ({ messages: e.messages }))
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    await $.command.run(NOW)
+    await wait(seen.clock, 1000)
+    await $.session.compact({ trigger: 'manual', messages: SAID })
+    await wait(seen.clock, 30 * 1000)
+
+    expect(seen.barToasts.at(-1)?.text).toBe(
+      `the conversation was reset during the refresh \u2248 ${warmForkCost()}`,
+    )
+    expect(gaps(seen.stored)[0]?.refreshes).toBe(1)
   })
 
   test('pays once when asked twice in a row', async ($, on) => {
@@ -957,7 +1036,7 @@ describe('a call to refresh every open chat', () => {
     await wait(seen.clock, 4 * TICK)
 
     expect(seen.prompts).toHaveLength(1)
-    const answer = answerOf(seen.stored.get(`answer:${SESSION}`))
+    const answer = answerOf(seen.stored.get(`answer:elsewhere:1/${SESSION}`))
     expect(answer?.id).toBe('elsewhere:1')
     expect(answer?.state).toBe('refreshed')
     expect(answer?.usd).toBe(gaps(seen.stored)[0]?.spentUsd)
@@ -976,11 +1055,26 @@ describe('a call to refresh every open chat', () => {
       await wait(seen.clock, TICK)
 
       expect(seen.prompts).toEqual([])
-      const answer = answerOf(seen.stored.get(`answer:${SESSION}`))
+      const answer = answerOf(seen.stored.get(`answer:elsewhere:1/${SESSION}`))
       expect(answer?.state).toBe('cold')
       expect(answer?.usd).toBe(0)
     },
   )
+
+  test('sends no refresh when its answer cannot be written', async ($, on) => {
+    const seen = world(on, {
+      deniedWrites: [`answer:elsewhere:1/${SESSION}`],
+    })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    seen.stored.set('call', { id: 'elsewhere:1', at: START + 10 * MINUTE })
+    await wait(seen.clock, 4 * TICK)
+
+    expect(seen.prompts).toEqual([])
+    expect(answerKeys(seen.stored)).toEqual([])
+    expect(lastStatus(seen.statuses)).toMatch(/\u25cf warm 50m/)
+  })
 
   test('is ignored once it is 30 seconds old', async ($, on) => {
     const seen = world(on)
@@ -1046,8 +1140,27 @@ describe('saying that this chat is open', () => {
       sessionId: SESSION,
       resume: { id: SESSION },
     })
-
     expect(seen.stored.has(`open:${SESSION}`)).toBe(false)
+
+    await wait(seen.clock, 2 * MINUTE)
+    expect(seen.stored.has(`open:${SESSION}`)).toBe(false)
+  })
+
+  test('says it again in the session that follows /clear', async ($, on) => {
+    const seen = world(on)
+    on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+    on('classic.SessionStart', () => ({}))
+    await begin($)
+    await wait(seen.clock, TICK)
+    await $.session.end({
+      reason: 'clear',
+      sessionId: SESSION,
+      resume: { id: SESSION },
+    })
+    await $.classic.SessionStart({ source: 'clear' })
+    await wait(seen.clock, TICK)
+
+    expect(seen.stored.has(`open:${SESSION}`)).toBe(true)
   })
 
   test('writes nothing where no surface is attached', async ($, on) => {
@@ -1169,7 +1282,7 @@ describe('the title and the folder a chat gives', () => {
     seen.stored.set('call', { id: 'elsewhere:1', at: START + 10 * MINUTE })
     await wait(seen.clock, 2 * TICK)
 
-    const answer = answerOf(seen.stored.get(`answer:${SESSION}`))
+    const answer = answerOf(seen.stored.get(`answer:elsewhere:1/${SESSION}`))
     expect(answer?.title).toBe('taxes 2026')
     expect(answer?.dir).toBe('/work/shop')
   })
@@ -1215,6 +1328,26 @@ describe('/cashwarm all', () => {
     expect(answerKeys(seen.stored)).toEqual(['answer:another-asker'])
   })
 
+  test('keeps the answers of two calls that overlap apart', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    await $.command.run(ALL)
+    await wait(seen.clock, 6 * 1000)
+    await $.command.run(ALL)
+    await wait(seen.clock, 12 * 1000)
+
+    expect(seen.prompts).toHaveLength(1)
+    expect(seen.barToasts.map(toast => toast.text)).toEqual([
+      'asked every open chat to refresh \u00b7 summary in 12s',
+      'asked every open chat to refresh \u00b7 summary in 12s',
+      `refreshed 1 chat \u2248 ${warmForkCost()} (shop)`,
+      'refreshed 0 chats \u00b7 1 already fresh (shop)',
+    ])
+    expect(answerKeys(seen.stored)).toEqual([])
+  })
+
   test('counts an open chat that gave no answer, and forgets one that stopped saying it is open', async ($, on) => {
     const seen = world(on)
     await begin($)
@@ -1250,8 +1383,9 @@ describe('/cashwarm all', () => {
       text = answer.text ?? 'no text'
     })
     await wait(seen.clock, 0)
-    seen.stored.set('answer:one', {
-      id: callOf(seen.stored.get('call'))?.id,
+    const call = callOf(seen.stored.get('call'))
+    seen.stored.set(`answer:${call?.id ?? ''}/one`, {
+      id: call?.id,
       at: START + 1000,
       state: 'cold',
       usd: 0,

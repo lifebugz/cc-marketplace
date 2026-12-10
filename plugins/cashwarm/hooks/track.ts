@@ -390,6 +390,26 @@ export function afterRefresh(track: Track, result: RefreshResult): Refreshed {
   }
 }
 
+export function afterDemandRefresh(
+  track: Track,
+  result: RefreshResult,
+): Refreshed {
+  const refreshed = afterRefresh(track, result)
+  if (refreshed.outcome !== 'retry' && refreshed.outcome !== 'error') {
+    return refreshed
+  }
+  return {
+    ...refreshed,
+    outcome: track.halt === 'error' ? 'error' : 'retry',
+    track: {
+      ...refreshed.track,
+      failures: track.failures,
+      halt: track.halt,
+      retryAt: track.retryAt,
+    },
+  }
+}
+
 export function orphaned(
   track: Track,
   result: RefreshResult,

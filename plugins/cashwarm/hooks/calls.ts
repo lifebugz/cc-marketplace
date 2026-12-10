@@ -6,11 +6,21 @@ export interface Call {
 }
 
 export type AnswerState =
-  'working' | 'refreshed' | 'missed' | 'failed' | 'unavailable' | Refusal
+  | 'working'
+  | 'refreshed'
+  | 'missed'
+  | 'reset'
+  | 'failed'
+  | 'unavailable'
+  | Refusal
 
 export interface Result {
   readonly state: AnswerState
   readonly usd: number
+}
+
+export interface Ending extends Result {
+  readonly state: Exclude<AnswerState, 'working'>
 }
 
 export interface Chat {
@@ -51,20 +61,33 @@ export const ANSWER_KEEP_MS = 60 * 1000
 export const OPEN_KEY_PREFIX = 'open:'
 export const BEAT_MS = 60 * 1000
 export const OPEN_KEEP_MS = 3 * BEAT_MS
-export const TITLE_ROWS = '^[{]"type":"(ai-title|custom-title)"'
+const TITLE_ROW_KEYS: Readonly<
+  Record<keyof Titles, readonly [type: string, field: string]>
+> = {
+  custom: ['custom-title', 'customTitle'],
+  generated: ['ai-title', 'aiTitle'],
+}
+export const TITLE_ROWS = `^[{]"type":"(${Object.values(TITLE_ROW_KEYS)
+  .map(([type]) => type)
+  .join('|')})"`
 const UNNAMED = 'unnamed chat'
 const NO_TITLE = '-'
 const TITLE_MAX = 32
 const TITLE_ROW: Readonly<Record<keyof Titles, RegExp>> = {
-  custom: /^[{]"type":"custom-title","customTitle":("(?:[^"\\]|\\.)*")/,
-  generated: /^[{]"type":"ai-title","aiTitle":("(?:[^"\\]|\\.)*")/,
+  custom: rowPattern('custom'),
+  generated: rowPattern('generated'),
 }
 const ONE_CENT_USD = 0.01
 const NO_ANSWER = 'no open chat answered'
 const SILENT_WORDS = 'did not answer'
 
+const WASTED_WORDS = {
+  missed: 'found the cache gone',
+  reset: 'reset during the refresh',
+} as const satisfies Partial<Record<AnswerState, string>>
+
 const UNPAID_WORDS: Readonly<
-  Record<Exclude<AnswerState, 'refreshed' | 'missed'>, string>
+  Record<Exclude<AnswerState, 'refreshed' | keyof typeof WASTED_WORDS>, string>
 > = {
   working: 'still refreshing',
   failed: 'failed',
@@ -73,13 +96,14 @@ const UNPAID_WORDS: Readonly<
   cold: 'cold',
   gone: 'cache gone',
   unfinished: 'no finished turn',
-  single: 'only one request so far',
+  single: 'only one request on this cache',
   busy: 'busy',
   nothing: 'nothing cached',
 }
 
-const UNPAID_TEXT: Readonly<Record<keyof typeof UNPAID_WORDS, string>> = {
-  working: 'a refresh is still running',
+const UNPAID_TEXT: Readonly<
+  Record<Exclude<keyof typeof UNPAID_WORDS, 'working'>, string>
+> = {
   failed: 'the refresh failed',
   unavailable: 'refresh not available here',
   fresh: 'not refreshed: the cache was warmed less than a minute ago',
@@ -87,7 +111,7 @@ const UNPAID_TEXT: Readonly<Record<keyof typeof UNPAID_WORDS, string>> = {
   gone: 'not refreshed: an earlier refresh found the cache gone',
   unfinished: 'not refreshed: no finished turn to refresh from yet',
   single:
-    'not refreshed: one request so far, a refresh would re-write about half of the conversation',
+    'not refreshed: one request on this cache so far, a refresh would re-write about half of it',
   busy: 'not refreshed: a request is in flight, and it refreshes the cache itself',
   nothing: 'not refreshed: nothing is cached in this chat yet',
 }
@@ -95,9 +119,15 @@ const UNPAID_TEXT: Readonly<Record<keyof typeof UNPAID_WORDS, string>> = {
 function isState(value: unknown): value is AnswerState {
   return (
     value === 'refreshed' ||
-    value === 'missed' ||
-    (typeof value === 'string' && Object.hasOwn(UNPAID_WORDS, value))
+    (typeof value === 'string' &&
+      (Object.hasOwn(WASTED_WORDS, value) ||
+        Object.hasOwn(UNPAID_WORDS, value)))
   )
+}
+
+function rowPattern(kind: keyof Titles): RegExp {
+  const [type, field] = TITLE_ROW_KEYS[kind]
+  return new RegExp(`^[{]"type":"${type}","${field}":("(?:[^"\\\\]|\\\\.)*")`)
 }
 
 function textIn(stored: object, field: string): string {
@@ -138,9 +168,11 @@ export function titleOf(titles: Titles): string {
 }
 
 export function dirOf(root: string, home: string | undefined): string {
-  const isUnderHome =
-    home !== undefined && home !== '' && root.startsWith(`${home}/`)
-  return isUnderHome ? `~${root.slice(home.length)}` : root
+  const isInHome =
+    home !== undefined &&
+    home !== '' &&
+    (root === home || root.startsWith(`${home}/`))
+  return isInHome ? `~${root.slice(home.length)}` : root
 }
 
 function labelOf(chat: Chat): string {
@@ -149,6 +181,14 @@ function labelOf(chat: Chat): string {
     return chat.title === '' ? UNNAMED : chat.title
   }
   return chat.title === '' ? folder : `${chat.title} [${folder}]`
+}
+
+export function answerKey(call: Call, sessionId: string): string {
+  return `${ANSWER_KEY_PREFIX}${call.id}/${sessionId}`
+}
+
+export function answererOf(key: string): string {
+  return key.slice(key.lastIndexOf('/') + 1)
 }
 
 export function callOf(stored: unknown): Call | undefined {
@@ -195,22 +235,23 @@ function dollars(amount: number): string {
   return `$${amount.toFixed(isUnderOneCent ? 4 : 2)}`
 }
 
-export function resultText(result: Result, warmUntil: string): string {
+export function resultText(result: Ending, warmUntil: string): string {
   if (result.state === 'refreshed') {
     return `refreshed ≈ ${dollars(result.usd)} · warm until ${warmUntil}`
   }
-  return result.state === 'missed'
-    ? `the refresh found the cache gone and re-wrote the conversation ≈ ${dollars(result.usd)}`
+  if (result.state === 'missed') {
+    return `the refresh found the cache gone and re-wrote the conversation ≈ ${dollars(result.usd)}`
+  }
+  return result.state === 'reset'
+    ? `the conversation was reset during the refresh ≈ ${dollars(result.usd)}`
     : UNPAID_TEXT[result.state]
 }
 
 function paidGroup(
-  answers: readonly Named[],
-  state: AnswerState,
+  paid: readonly Named[],
   head: (count: number) => string,
   each: string,
 ): Group[] {
-  const paid = answers.filter(answer => answer.state === state)
   const spent = paid.reduce((sum, answer) => sum + answer.usd, 0)
   return paid.length === 0
     ? []
@@ -234,16 +275,16 @@ function unpaidGroup(words: string, chats: readonly Chat[]): Group {
 
 function groupsOf(answers: readonly Named[], silent: readonly Chat[]): Group[] {
   const refreshed = paidGroup(
-    answers,
-    'refreshed',
+    answers.filter(answer => answer.state === 'refreshed'),
     count => `refreshed ${String(count)} ${count === 1 ? 'chat' : 'chats'}`,
     'refreshed',
   )
-  const missed = paidGroup(
-    answers,
-    'missed',
-    count => `${String(count)} found the cache gone`,
-    'found the cache gone',
+  const wasted = Object.entries(WASTED_WORDS).flatMap(([state, words]) =>
+    paidGroup(
+      answers.filter(answer => answer.state === state),
+      count => `${String(count)} ${words}`,
+      words,
+    ),
   )
   const unpaid = Object.entries(UNPAID_WORDS)
     .map(([state, words]) =>
@@ -257,7 +298,7 @@ function groupsOf(answers: readonly Named[], silent: readonly Chat[]): Group[] {
     ...(refreshed.length === 0
       ? [{ words: 'refreshed 0 chats', lines: [] }]
       : refreshed),
-    ...missed,
+    ...wasted,
     ...unpaid,
     ...(silent.length === 0 ? [] : [unpaidGroup(SILENT_WORDS, silent)]),
   ]
