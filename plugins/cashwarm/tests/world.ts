@@ -14,6 +14,7 @@ export const START = Date.UTC(2026, 10, 20, 12)
 export const MODEL = 'claude-opus-5-5'
 export const SESSION = 'session-one'
 export const PREFIX = 100_000
+export const TRANSCRIPT = '/sessions/session-one.jsonl'
 
 export interface Stage {
   readonly isClockByHand?: boolean
@@ -21,6 +22,9 @@ export interface Stage {
   readonly slowLedgerMs?: number
   readonly slowForkMs?: number
   readonly surfaces?: readonly RenderSurface[]
+  readonly root?: string
+  readonly hasNoTranscript?: boolean
+  readonly hasNoGrep?: boolean
   readonly store?: Readonly<Record<string, unknown>>
   readonly env?: Readonly<Record<string, string>>
   readonly settings?: Readonly<Record<string, unknown>>
@@ -40,6 +44,8 @@ export interface World {
   readonly nextStatus: () => Promise<string | undefined>
   readonly statuses: (string | undefined)[]
   readonly prompts: string[]
+  readonly titleRows: string[]
+  readonly commands: (readonly string[])[]
   readonly files: Map<string, string>
   readonly stored: Map<string, unknown>
   readonly replies: ModelForkResult[]
@@ -105,6 +111,8 @@ export function world(on: On, stage: Stage = {}): World {
       }),
     statuses: [],
     prompts: [],
+    titleRows: [],
+    commands: [],
     files: new Map(),
     stored: new Map(Object.entries(stage.store ?? {})),
     replies: [],
@@ -189,6 +197,25 @@ export function world(on: On, stage: Stage = {}): World {
   })
   on('store.keys', () => ({ value: [...seen.stored.keys()] }))
   on('session.id', () => ({ value: SESSION }))
+  on('session.root', () => ({ value: stage.root ?? '/work/shop' }))
+  on('session.info', () => ({
+    value: { transcriptPath: stage.hasNoTranscript === true ? '' : TRANSCRIPT },
+  }))
+  on('process.run', (_$, e) => {
+    seen.commands.push(e.argv)
+    if (stage.hasNoGrep === true) {
+      return { deny: 'failed to start: ENOENT' }
+    }
+    return {
+      value: {
+        exitCode: seen.titleRows.length === 0 ? 1 : 0,
+        stdout: seen.titleRows.join('\n'),
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
   on('session.surfaces', () => ({ value: stage.surfaces ?? ['terminal'] }))
   on('session.usage', async () => {
     if (stage.slowLedgerMs !== undefined && seen.prompts.length > 0) {

@@ -7,16 +7,44 @@ import type {
   TurnUsage,
 } from 'claude-code'
 
-import type { GapRecord, Look, Period, Ttl } from '../types'
+import type { GapRecord, Look, Period, Track, Ttl } from '../types'
 
 import type { BandActions } from './band'
 import { bandRow } from './band'
+import type {
+  Answer,
+  AnswerState,
+  Beat,
+  Call,
+  Chat,
+  Result,
+  Titles,
+} from './calls'
+import {
+  ANSWER_KEEP_MS,
+  ANSWER_KEY_PREFIX,
+  BEAT_MS,
+  CALL_KEY,
+  OPEN_KEY_PREFIX,
+  TITLE_ROWS,
+  answerOf,
+  beatOf,
+  callOf,
+  isBeating,
+  dirOf,
+  isOpen,
+  reportOf,
+  resultText,
+  summaryOf,
+  titleOf,
+  titlesIn,
+} from './calls'
 import type { Tokens } from './money'
 import { TTL_MS } from './money'
 import type { PaneActions } from './pane'
 import { richPane, terminalPane } from './pane'
 import type { Settings } from './plan'
-import { judge } from './plan'
+import { expiresAt, judge } from './plan'
 import { PRICES_AS_OF } from './prices'
 import type { SessionStats, Totals } from './stats'
 import {
@@ -45,9 +73,10 @@ import {
   afterTurn,
   gapOf,
   orphaned,
+  refusalNow,
 } from './track'
 import type { Board } from './view'
-import { glanceOf, planOf, refreshUsdOf, statusText } from './view'
+import { clock, glanceOf, planOf, refreshUsdOf, statusText } from './view'
 
 interface Book {
   readonly own: readonly GapRecord[]
@@ -75,10 +104,37 @@ interface CacheFigures {
   readonly lastMissCauses?: readonly string[]
 }
 
+type AskedBy = 'timer' | 'you' | 'all'
+
+interface Tally {
+  readonly answers: readonly Answer[]
+  readonly silent: readonly Chat[]
+}
+
+interface Done {
+  readonly outcome: RefreshOutcome | 'after-reset'
+  readonly usd: number
+}
+
 const PROMPT =
   '[cashwarm] Automated cache refresh, not from the user. You have no tools in this request, so call none and do not go on with any task. Reply with exactly: ok'
 const PANE = 'cashwarm'
+const ALL_COMMAND = 'cashwarm-all'
+const USAGE = 'usage: /cashwarm · /cashwarm now · /cashwarm all'
 const TICK_MS = 5000
+const SUMMARY_AFTER_MS = 12 * 1000
+const HEADLESS_WAIT_MS = 9 * 1000
+const TITLE_READ_MS = 5 * 1000
+const RESULT_SHOWN_MS = 10 * 1000
+const STATE_OF: Readonly<Record<Done['outcome'], AnswerState>> = {
+  warm: 'refreshed',
+  miss: 'missed',
+  retry: 'failed',
+  error: 'failed',
+  unavailable: 'unavailable',
+  overtaken: 'busy',
+  'after-reset': 'nothing',
+}
 const SLEEP_GAP_MS = 30 * 1000
 const AWAKE_BEFORE_REFRESH_MS = 60 * 1000
 const OVERRIDES_KEY = 'overrides'
@@ -112,6 +168,11 @@ let forkTtl: Ttl = '5m'
 let ticker: Timer | undefined
 let mainRequests = 0
 let isRefreshing = false
+let servedCallId: string | undefined
+let lastBeatAt: number | undefined
+let titles: Titles = {}
+let dir = ''
+let isChatStale = true
 let lastTickAt: number | undefined
 let awakeSince = 0
 let shownStatus: string | undefined
@@ -412,6 +473,10 @@ async function resetStats($: EngineInterface): Promise<void> {
 
 function paneActions($: EngineInterface): PaneActions {
   return {
+    warmNow: (): void => {
+      startNow($)
+    },
+    warmAll: async () => warmAll($),
     toggle: async () => setOption($, 'enabled', !settings.isEnabled),
     setWindow: async hours => setOption($, 'windowHours', hours),
     setPeriod: async period => setLook($, { period, isResetArmed: false }),
@@ -428,8 +493,14 @@ function bandActions($: EngineInterface): BandActions {
 }
 
 async function draw($: EngineInterface): Promise<void> {
-  const now = await $.clock.now()
-  const current = await read($, track)
+  await drawAt($, await $.clock.now(), await read($, track))
+}
+
+async function drawAt(
+  $: EngineInterface,
+  now: number,
+  current: Track | null,
+): Promise<void> {
   const glance = glanceOf(current, settings, now, weekNet(now), isRefreshing)
   const text = statusText(glance, settings, current?.model ?? '', {
     now,
@@ -616,54 +687,229 @@ async function askFork(
   }
 }
 
-async function refresh($: EngineInterface): Promise<void> {
-  isRefreshing = true
-  try {
-    const startedAt = await $.clock.now()
-    const sentFor = await update($, track, current =>
-      current === null ? null : { ...current, pendingSince: startedAt },
-    )
-    await draw($)
-    const before = (await $.session.usage()).cost?.usd
-    const asked = await askFork($)
-    const after = (await $.session.usage()).cost?.usd
-    const result: RefreshResult = {
-      startedAt,
-      endedAt: await $.clock.now(),
-      reply: asked.reply,
-      tokens: asked.tokens,
-      ledgerUsd:
-        before === undefined || after === undefined ? 0 : after - before,
-    }
-    let outcome: RefreshOutcome | undefined
-    let usd = 0
-    const next = await update($, track, current => {
-      if (current === null) {
-        return null
-      }
-      const refreshed = afterRefresh(current, result)
-      outcome = refreshed.outcome
-      usd = refreshed.usd
-      return refreshed.track
-    })
-    const left =
-      next === null && sentFor !== null ? orphaned(sentFor, result) : null
-    if (next !== null && next.open.refreshes > 0) {
-      await saveGap($, next.open)
-    } else if (left !== null) {
-      await saveGap($, left)
-    }
-    await note($, {
-      event: 'refresh',
-      outcome: outcome ?? 'after-reset',
-      usd: left?.spentUsd ?? usd,
-      startedAt,
-      ...asked,
-    })
-  } finally {
-    isRefreshing = false
-  }
+async function sendRefresh($: EngineInterface, by: AskedBy): Promise<Done> {
+  const startedAt = await $.clock.now()
+  const sentFor = await update($, track, current =>
+    current === null ? null : { ...current, pendingSince: startedAt },
+  )
   await draw($)
+  const before = (await $.session.usage()).cost?.usd
+  const asked = await askFork($)
+  const after = (await $.session.usage()).cost?.usd
+  const result: RefreshResult = {
+    startedAt,
+    endedAt: await $.clock.now(),
+    reply: asked.reply,
+    tokens: asked.tokens,
+    ledgerUsd: before === undefined || after === undefined ? 0 : after - before,
+  }
+  let outcome: RefreshOutcome | undefined
+  let usd = 0
+  const next = await update($, track, current => {
+    if (current === null) {
+      return null
+    }
+    const refreshed = afterRefresh(current, result)
+    outcome = refreshed.outcome
+    usd = refreshed.usd
+    return refreshed.track
+  })
+  const left =
+    next === null && sentFor !== null ? orphaned(sentFor, result) : null
+  if (next !== null && next.open.refreshes > 0) {
+    await saveGap($, next.open)
+  } else if (left !== null) {
+    await saveGap($, left)
+  }
+  const done: Done = {
+    outcome: outcome ?? 'after-reset',
+    usd: left?.spentUsd ?? usd,
+  }
+  await note($, { event: 'refresh', by, ...done, startedAt, ...asked })
+  return done
+}
+
+async function refresh($: EngineInterface, by: AskedBy): Promise<Done> {
+  isRefreshing = true
+  const done = await sendRefresh($, by).finally(() => {
+    isRefreshing = false
+  })
+  await draw($)
+  return done
+}
+
+async function warmOnDemand(
+  $: EngineInterface,
+  by: 'you' | 'all',
+): Promise<Result> {
+  const now = await $.clock.now()
+  const current = await read($, track)
+  const refusal = refusalNow(current, now, mainRequests > 0 || isRefreshing)
+  if (refusal !== null) {
+    return { state: refusal, usd: 0 }
+  }
+  const done = await refresh($, by)
+  return { state: STATE_OF[done.outcome], usd: done.usd }
+}
+
+function say($: EngineInterface, text: string): void {
+  $.ui.toast(text, { place: 'bar', key: PANE, timeoutMs: RESULT_SHOWN_MS })
+}
+
+async function warmUntil($: EngineInterface): Promise<string> {
+  const current = await read($, track)
+  const gap = current === null ? undefined : gapOf(current)
+  return gap === undefined
+    ? ''
+    : clock(expiresAt(gap), -new Date(expiresAt(gap)).getTimezoneOffset())
+}
+
+async function warmNow($: EngineInterface): Promise<void> {
+  try {
+    const result = await warmOnDemand($, 'you')
+    say($, resultText(result, await warmUntil($)))
+  } catch (error) {
+    say($, `the refresh could not be sent: ${reasonOf(error)}`)
+  }
+}
+
+function startNow($: EngineInterface): void {
+  $.clock.after(0, () => {
+    void warmNow($)
+  })
+}
+
+async function askAll($: EngineInterface): Promise<Call> {
+  const at = await $.clock.now()
+  const call: Call = { id: `${await $.session.id()}:${String(at)}`, at }
+  await $.store.set(CALL_KEY, call)
+  return call
+}
+
+async function readTitles($: EngineInterface): Promise<Titles> {
+  const { transcriptPath } = await $.session.info()
+  if (transcriptPath === '') {
+    return {}
+  }
+  const found = await $.process.run(
+    ['grep', '-E', TITLE_ROWS, transcriptPath],
+    { timeoutMs: TITLE_READ_MS },
+  )
+  return titlesIn(found.stdout)
+}
+
+async function chatOf($: EngineInterface): Promise<Chat> {
+  if (isChatStale) {
+    isChatStale = false
+    dir = dirOf(await $.session.root(), await $.env.get('HOME'))
+    titles = await readTitles($).catch((error: unknown) => {
+      $.ui.log(`could not read this chat's title: ${reasonOf(error)}`, {
+        to: 'debug',
+      })
+      return titles
+    })
+  }
+  return { title: titleOf(titles), dir }
+}
+
+function retitle(): void {
+  isChatStale = true
+  lastBeatAt = undefined
+}
+
+async function beat($: EngineInterface, now: number): Promise<void> {
+  if (lastBeatAt !== undefined && now - lastBeatAt < BEAT_MS) {
+    return
+  }
+  lastBeatAt = now
+  const open: Beat = { at: now, ...(await chatOf($)) }
+  await $.store.set(`${OPEN_KEY_PREFIX}${await $.session.id()}`, open)
+}
+
+async function silentChats(
+  $: EngineInterface,
+  keys: readonly string[],
+  answered: ReadonlySet<string>,
+  now: number,
+): Promise<Chat[]> {
+  const silent: Chat[] = []
+  for (const key of keys.filter(one => one.startsWith(OPEN_KEY_PREFIX))) {
+    const held = await $.store.get(key, { isVersioned: true })
+    const open = beatOf(held.value)
+    if (open === undefined || !isBeating(open, now)) {
+      await $.store.delete(key, { ifVersion: held.version })
+    } else if (!answered.has(key.slice(OPEN_KEY_PREFIX.length))) {
+      silent.push(open)
+    }
+  }
+  return silent
+}
+
+async function gather($: EngineInterface, call: Call): Promise<Tally> {
+  const now = await $.clock.now()
+  const keys = await $.store.keys()
+  const answers: Answer[] = []
+  const answered = new Set<string>()
+  for (const key of keys.filter(one => one.startsWith(ANSWER_KEY_PREFIX))) {
+    const answer = answerOf(await $.store.get(key))
+    if (answer?.id === call.id) {
+      answers.push(answer)
+      answered.add(key.slice(ANSWER_KEY_PREFIX.length))
+    }
+    if (
+      answer === undefined ||
+      answer.id === call.id ||
+      now - answer.at >= ANSWER_KEEP_MS
+    ) {
+      await $.store.delete(key)
+    }
+  }
+  return { answers, silent: await silentChats($, keys, answered, now) }
+}
+
+async function tellAll($: EngineInterface, call: Call): Promise<void> {
+  try {
+    const tally = await gather($, call)
+    say($, summaryOf(tally.answers, tally.silent))
+  } catch (error) {
+    say($, `the summary could not be read: ${reasonOf(error)}`)
+  }
+}
+
+async function warmAll($: EngineInterface): Promise<void> {
+  try {
+    const call = await askAll($)
+    say(
+      $,
+      `asked every open chat to refresh · summary in ${String(SUMMARY_AFTER_MS / 1000)}s`,
+    )
+    $.clock.after(SUMMARY_AFTER_MS, () => {
+      void tellAll($, call)
+    })
+  } catch (error) {
+    say($, `the open chats could not be asked: ${reasonOf(error)}`)
+  }
+}
+
+async function serveCall($: EngineInterface, now: number): Promise<boolean> {
+  const call = callOf(await $.store.get(CALL_KEY))
+  if (call === undefined || call.id === servedCallId || !isOpen(call, now)) {
+    return false
+  }
+  servedCallId = call.id
+  const key = `${ANSWER_KEY_PREFIX}${await $.session.id()}`
+  const working: Answer = {
+    id: call.id,
+    at: now,
+    state: 'working',
+    usd: 0,
+    ...(await chatOf($)),
+  }
+  await $.store.set(key, working)
+  const result = await warmOnDemand($, 'all')
+  const answer: Answer = { ...working, ...result, at: await $.clock.now() }
+  await $.store.set(key, answer)
+  return true
 }
 
 function hasBeenAwake(now: number): boolean {
@@ -675,17 +921,29 @@ function hasBeenAwake(now: number): boolean {
 }
 
 async function tick($: EngineInterface): Promise<void> {
-  const now = await $.clock.now()
-  const isAwake = hasBeenAwake(now)
+  const tickedAt = await $.clock.now()
+  const isAwake = hasBeenAwake(tickedAt)
+  await beat($, tickedAt).catch((error: unknown) => {
+    $.ui.log(`could not write that this chat is open: ${reasonOf(error)}`, {
+      to: 'debug',
+    })
+  })
+  const hasServed = await serveCall($, tickedAt).catch((error: unknown) => {
+    $.ui.log(`a call to refresh every chat failed: ${reasonOf(error)}`, {
+      to: 'debug',
+    })
+    return true
+  })
+  const now = hasServed ? await $.clock.now() : tickedAt
   const current = await read($, track)
   const gap = current === null ? undefined : gapOf(current)
   const isDue =
     gap !== undefined && judge(gap, settings, now).kind === 'refresh'
   if (isDue && isAwake && mainRequests === 0 && !isRefreshing) {
-    await refresh($)
+    await refresh($, 'timer')
     return
   }
-  await draw($)
+  await drawAt($, now, current)
 }
 
 async function start($: EngineInterface): Promise<void> {
@@ -733,9 +991,16 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: PANE,
       description:
-        'Show or hide the cashwarm pane: cache state, refresh plan and money',
+        'Show or hide the cashwarm pane; "now" refreshes this chat\'s cache, "all" every open chat\'s',
+      argumentHint: '[now|all]',
       isTerminalOnly: true,
       immediate: true,
+    })
+    await $.command.register({
+      name: ALL_COMMAND,
+      description:
+        'Refresh the cache of every open chat once and print a summary; made for claude -p',
+      isHidden: true,
     })
     if ((await $.session.surfaces()).length > 0) {
       await start($)
@@ -743,7 +1008,31 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('command.run', { command: PANE }, async $ => {
+  on('command.run', { command: ALL_COMMAND }, async $ => {
+    if ((await $.session.surfaces()).length > 0) {
+      await warmAll($)
+      return {}
+    }
+    const call = await askAll($)
+    await $.clock.sleep(HEADLESS_WAIT_MS)
+    const tally = await gather($, call)
+    return { text: reportOf(tally.answers, tally.silent) }
+  })
+
+  on('command.run', { command: PANE }, async ($, e) => {
+    const word = e.args.trim()
+    if (word === 'now') {
+      startNow($)
+      return {}
+    }
+    if (word === 'all') {
+      await warmAll($)
+      return {}
+    }
+    if (word !== '') {
+      say($, USAGE)
+      return {}
+    }
     const shown = await read($, look)
     if (shown.isPaneOpen) {
       await closePane($)
@@ -787,6 +1076,12 @@ export const register: Register = (on, options) => {
     },
   )
 
+  on('command.run', { command: 'rename' }, async (_$, e, next) => {
+    const result = await next(e)
+    retitle()
+    return result
+  })
+
   on('session.attach', async ($, e, next) => {
     await start($)
     return next(e)
@@ -818,6 +1113,7 @@ export const register: Register = (on, options) => {
       await update($, track, current =>
         current === null ? null : afterTurn(current),
       )
+      isChatStale = true
     }
     return next(e)
   })
@@ -862,6 +1158,8 @@ export const register: Register = (on, options) => {
 
   on('session.end', async ($, e, next) => {
     await endGap($, e.reason)
+    lastBeatAt = undefined
+    await $.store.delete(`${OPEN_KEY_PREFIX}${e.sessionId}`)
     return next(e)
   })
 
@@ -872,6 +1170,7 @@ export const register: Register = (on, options) => {
       shownStatus = undefined
       logPath = undefined
       logLines.length = 0
+      retitle()
       await loadBook($)
       await draw($)
       return next(e)

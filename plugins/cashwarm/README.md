@@ -5,21 +5,25 @@ of the conversation so far) expires: after 1 hour on a Claude subscription,
 after 5 minutes on an API key. Your next message then pays to write the whole
 conversation into the cache again, instead of reading it at a far lower price.
 
-cashwarm does three things:
+cashwarm does four things:
 
 - It **shows the cache's state**: warm or cold, when it expires, and what a cold
   return would cost.
 - It **refreshes the cache** just before it expires, for up to 12 hours after
   your last message.
+- It **refreshes on demand**: this chat, or every open chat, when you ask.
 - It **counts the money honestly**: what the refreshes cost, what they saved,
   and the net, also when the net is a loss.
 
 It adds nothing to what Claude reads: no tool, no skill, no system prompt text,
 and no row in the conversation.
 
-Needs Claude Code 2.1.333 or later. Tested with Claude Code 2.1.334 in the
-terminal. An earlier build of cashwarm was also tested in the VS Code extension
-(2.1.332) and with the Desktop app's bundled 2.1.331.
+Needs Claude Code 2.1.333 or later. Tested with Claude Code 2.1.341 in the
+terminal. An earlier build of cashwarm (without refresh on demand) was also
+tested in the VS Code extension (2.1.332) and with the Desktop app's bundled
+2.1.331. The two refresh-on-demand buttons were pressed through the VS Code
+extension's Claude Code (2.1.340) and the Desktop app's (2.1.337) without their
+windows, so how those windows draw the buttons was not looked at.
 
 ## Install
 
@@ -46,14 +50,15 @@ There is nothing to set up. The defaults: refreshing on, 5 minutes of lead, a
 and the money: spent, saved, net, where the spent money went, and the net per
 day. If a conversation that cashwarm kept warm still came back cold, the pane
 also says why, as Claude Code reports it (for example "the system prompt
-changed"). The typed `/cashwarm` line leaves no row in the conversation.
+changed"). `/cashwarm now` and `/cashwarm all` refresh on demand (see below).
+A typed `/cashwarm` line leaves no row in the conversation.
 
 **VS Code and Desktop:** one row above the prompt box with the same state and
 a `cashwarm ▸` button that opens the pane. There is no command to type there.
 
-The pane's buttons turn refreshing on and off, change the window (4, 8, 12 or
-24 hours), switch the money view (this session, 7 days, all time), and reset
-the stats (two presses).
+The pane's buttons turn refreshing on and off, refresh this chat or every open
+chat now, change the window (4, 8, 12 or 24 hours), switch the money view
+(this session, 7 days, all time), and reset the stats (two presses).
 
 When the net of the last 7 days is negative, cashwarm says so first: `LOSING`
 at the start of the status line, a red `Losing` segment in the row, and a
@@ -98,6 +103,85 @@ A refresh that reads less than 90% of the cached conversation found the cache
 gone. cashwarm counts its cost as a miss and stops until your next message.
 A refresh that fails with an API error is tried up to 3 times before the cache
 expires, then cashwarm stops and says why.
+
+## Refresh on demand
+
+| Where     | How you ask                                                              | What happens                                               |
+| :-------- | :----------------------------------------------------------------------- | :--------------------------------------------------------- |
+| Terminal  | `/cashwarm now`                                                          | refreshes this chat, then one line with the result         |
+| Terminal  | `/cashwarm all`                                                          | asks every open chat, then a summary line 12 seconds later |
+| The pane  | `refresh now` (key `n`) and `refresh all` (key `a`)                      | the same two actions; the only way in VS Code and Desktop  |
+| Any shell | `claude -p '/cashwarm-all' --no-session-persistence --strict-mcp-config` | asks every open chat, waits 9 seconds, prints the summary  |
+
+In a session, the summary is one line. Each part lists its chats, by title
+and folder:
+
+```
+refreshed 2 chats ≈ $0.13 (taxes 2026 [home], Fix the login bug [shop]) · 1 cold (api)
+```
+
+In a shell, it is the counts on one line, then one line for each chat with its
+title and the folder it was opened in:
+
+```
+cashwarm: refreshed 2 chats ≈ $0.13 · 1 cold
+  refreshed ≈ $0.07  taxes 2026         ~/work/home
+  refreshed ≈ $0.06  Fix the login bug  ~/work/shop
+  cold               -                  ~/work/api
+```
+
+The title is the one you gave the session (`/rename`, `claude --name`, a hook
+that names sessions), or else the one Claude Code generated for it, cut to 32
+characters. Claude Code does not hand a mod the generated title, so each
+session reads both kinds from the title rows of its own conversation file,
+with one `grep`: when it starts, after each finished turn, and after
+`/rename`. A chat with no title yet is shown by its folder alone. The folder
+is the session's project root: where it was started, or where `/cd` took it.
+
+A refresh on demand is sent whenever the cache is still warm. It does not ask
+whether refreshing is on, whether the window or the cap is reached, or whether
+the model has a list price (such a refresh is counted as $0.00, beside what
+Claude Code's own cost ledger says). It is counted like every other refresh.
+It is one refresh: it starts no schedule of its own.
+
+No refresh is sent, and the line says why, in these cases:
+
+| The line says           | When                                                             | Why no refresh                                                    |
+| :---------------------- | :--------------------------------------------------------------- | :---------------------------------------------------------------- |
+| cold                    | the cache expired, or has under 30 seconds left                  | a refresh would write the whole conversation again                |
+| cache gone              | an earlier refresh found the cache gone                          | the same cost as cold                                             |
+| no finished turn        | no turn has finished, or an interrupted turn added more than 10% | a refresh can only re-send up to the last finished turn           |
+| only one request so far | the chat has sent one request (one short exchange, no tool call) | measured: that refresh reads about half and writes the rest again |
+| busy                    | a request of the chat is in flight, or a refresh is running      | that request refreshes the cache itself                           |
+| already fresh           | the cache was warmed less than a minute ago                      | nothing to gain; asking twice in a row pays once                  |
+| nothing cached          | the chat has no reply yet                                        | there is nothing to refresh                                       |
+
+"Every open chat" means every running Claude Code session that draws cashwarm
+(terminal, VS Code, Desktop). The asking session writes one call into the
+plugin's store, which the sessions share. Each session looks at it every 5
+seconds, answers a call younger than 30 seconds once, and writes its result
+back. A session that has not finished in time shows as `still refreshing`.
+A closed session cannot be reached.
+
+Each session also writes into the store that it is open: on its first tick,
+then once a minute, and it takes that back when it ends. An open chat that
+gave no answer to a call is counted, by name, at the end of the summary:
+
+```
+refreshed 1 chat ≈ $0.07 (taxes 2026 [home]) · 2 did not answer (api, story [books])
+```
+
+A chat counts as open for 3 minutes after it last said so, so a session that
+crashed can show as `did not answer` for up to 3 minutes.
+
+One kind of chat is still missing from the summary with no sign: a chat that
+runs cashwarm 0.1.0 because it was opened before the update. It neither reads
+the call nor says that it is open. Restart it, or run `/reload-plugins` in it.
+
+The shell line starts Claude Code with no screen and no model request: it
+costs nothing by itself and takes about 11 seconds, 9 of them the wait.
+`/cashwarm-all` is hidden from the terminal's command list; typed there, it
+does what `/cashwarm all` does.
 
 ## The math
 
@@ -167,6 +251,11 @@ folder, in `log/`.
 - **Usage windows are not checked.** The plan this was tested on has only a
   weekly usage window. On a plan with a five-hour window, whether a refresh
   starts or moves that window was not tested.
+- **The first refresh of a chat with one request is a miss.** Measured on
+  Claude Code 2.1.341 with a single short exchange and no tool call: the
+  refresh read 31,417 tokens and wrote 31,169 again, 6.5 times the cost of a
+  normal refresh. A refresh on demand refuses that case. The automatic refresh
+  still sends it, counts it as a miss and stops, as it did in 0.1.0.
 - **After an interrupted turn**, a refresh can only re-send the conversation up
   to the last finished turn. If the interrupted turn added more than 10% to
   the cache, cashwarm does not refresh until a turn finishes.
@@ -194,7 +283,11 @@ folder, in `log/`.
   cashwarm does not borrow another model's price.
 - **Remote Control and cloud sessions** draw nothing of a mod's.
 - **Under `claude -p` and the Agent SDK** cashwarm tracks nothing and sends
-  nothing.
+  no refresh. `/cashwarm-all` there only asks the open chats.
+- **A typed command in VS Code and Desktop is stored in the conversation**,
+  whatever a mod answers. That is why `/cashwarm` is a terminal command and
+  the pane has buttons. `/cashwarm-all` typed there would leave its line in
+  the conversation.
 
 ## Update the prices
 

@@ -55,8 +55,12 @@ export interface Settled {
   readonly closed: GapRecord | null
 }
 
+export type Refusal =
+  'cold' | 'gone' | 'unfinished' | 'single' | 'busy' | 'fresh' | 'nothing'
+
 export const DEFAULT_OVERHEAD: RefreshOverhead = { input: 50, output: 200 }
 export const MAX_FAILURES = 3
+export const FRESH_MS = 60 * 1000
 export const NO_TOKENS: Tokens = {
   input: 0,
   output: 0,
@@ -129,6 +133,33 @@ export function gapOf(track: Track): Gap | undefined {
   }
 }
 
+export function refusalNow(
+  track: Track | null,
+  now: number,
+  isBusy: boolean,
+): Refusal | null {
+  if (isBusy) {
+    return 'busy'
+  }
+  const gap = track === null ? undefined : gapOf(track)
+  if (track === null || gap === undefined) {
+    return 'nothing'
+  }
+  if (now >= lateAt(gap)) {
+    return 'cold'
+  }
+  if (track.halt === 'miss') {
+    return 'gone'
+  }
+  if (!canFork(track)) {
+    return 'unfinished'
+  }
+  if (track.requests === 1) {
+    return 'single'
+  }
+  return now - track.lastWarmAt < FRESH_MS ? 'fresh' : null
+}
+
 function closedBy(
   previous: Track,
   response: MainResponse,
@@ -199,6 +230,15 @@ function closedBy(
   }
 }
 
+function requestsAfter(previous: Track | undefined): Pick<Track, 'requests'> {
+  if (previous === undefined) {
+    return { requests: 1 }
+  }
+  return previous.requests === undefined
+    ? {}
+    : { requests: previous.requests + 1 }
+}
+
 export function afterMain(
   previous: Track | undefined,
   response: MainResponse,
@@ -220,6 +260,7 @@ export function afterMain(
     open: { ...NO_GAP, startedAt: response.at, at: response.at },
     pendingSince: null,
     isPrefixStale: false,
+    ...requestsAfter(previous),
   }
   return {
     track,
@@ -339,6 +380,7 @@ export function afterRefresh(track: Track, result: RefreshResult): Refreshed {
       lastWarmAt: result.startedAt,
       failures: 0,
       retryAt: 0,
+      halt: null,
       overhead: averaged(track, result.tokens),
       samples: track.samples + 1,
       pendingSince: null,
