@@ -10,7 +10,7 @@ declare module 'claude-code' {
       prompt: string
       /** The type of specialized agent to use for this task */
       subagent_type?: string
-      /** Optional model override for this agent. Takes precedence over the agent definition's model frontmatter and the configured default subagent model. If omitted, uses the agent definition's model, else the default (inherits from the parent unless a default subagent model is configured). Ignored for subagent_type: "fork" — forks always inherit the parent model. */
+      /** Optional model override for this agent. Takes precedence over the agent definition's model frontmatter and the configured default subagent model. If omitted, uses the agent definition's model, else the default (inherits from the parent unless a default subagent model is configured). Ignored for subagent_type: "fork" — forks always inherit the parent model. Name a costlier model than your own only when the user, or instructions such as CLAUDE.md or a skill, ask for that model. */
       model?: "sonnet" | "opus" | "haiku" | "fable"
       /** Reasoning effort for this agent. Set this ONLY when the user, or instructions such as CLAUDE.md or a skill, explicitly ask that this agent or delegated work run at a specific effort level, never on your own judgment; otherwise omit it and the agent runs at its usual effort. Ignored for subagent_type: "fork": a fork runs at your own effort. */
       effort?: "low" | "medium" | "high" | "xhigh" | "max"
@@ -22,14 +22,6 @@ declare module 'claude-code' {
       mode?: "acceptEdits" | "auto" | "bypassPermissions" | "default" | "dontAsk" | "plan"
       /** Isolation mode. "worktree" creates a temporary git worktree so the agent works on an isolated copy of the repo. "remote" launches the agent in a remote cloud environment (always runs in background; availability is gated). */
       isolation?: "worktree" | "remote"
-    }
-    AppifactRepl: {
-      /** Leave it out: the built-in SDK runs the code. Only to run a loaded appifact skill's own scripts/appifact_sdk.js instead: that skill's name. */
-      skill?: string
-      /** The existing artifact the code works on (its URL or id), bound for claude.use("db"). Omit it only when a named skill's code creates a new artifact. */
-      artifact?: string
-      /** Plain JavaScript for the SDK REPL: top-level statements, each on its own line or lines, run in order in one shared scope. The code is approved by reading, so it carries no invisible character raw: use emoji without joiners or variation selectors (single code points: 👩 🍳 ❤ rather than 👩‍🍳 ❤️), or write such a sequence as escapes inside a string ("\u{1F469}\u200D\u{1F373}", "\u2764\uFE0F"); a zero-width space or other format character goes in as a \u escape too. */
-      code: string
     }
     Artifact: {
       /** One of 'publish', 'list', 'read', 'delete', 'open', 'pin', 'unpin', 'quickstart'. Omitting it means 'publish'. **Calls** in the description says what each one does and takes, except as noted here. */
@@ -189,8 +181,6 @@ declare module 'claude-code' {
           label: string
           /** Explanation of what this option means or what will happen if chosen. Useful for providing context about trade-offs or implications. */
           description: string
-          /** Optional preview content rendered when this option is focused. Use for mockups, code snippets, or visual comparisons that help users compare options. See the tool description for the expected content format. */
-          preview?: string
         }>
         /** Set to true to allow the user to select multiple options instead of just one. Use when choices are not mutually exclusive. */
         multiSelect: boolean
@@ -216,12 +206,6 @@ declare module 'claude-code' {
       run_in_background?: boolean
       /** Set this to true to dangerously override sandbox mode and run commands without sandboxing. */
       dangerouslyDisableSandbox?: boolean
-    }
-    ClaudeDesign: {
-      /** Claude Design action to perform. Call with "list" first to discover the available operations and their argument schemas. */
-      operation: string
-      /** Action input object (server-validated). Pass {} for operations that take no input. */
-      arguments: {}
     }
     CronCreate: {
       /** Standard 5-field cron expression in local time: "M H DoM Mon DoW" (e.g. "* /5 * * * *" = every 5 minutes, "30 14 28 2 *" = Feb 28 at 2:30pm local once). */
@@ -383,6 +367,12 @@ declare module 'claude-code' {
       character: number
       /** The symbol name or partial name to search for (workspaceSymbol only). Most language servers return no results for an empty query, so always provide it when using workspaceSymbol. */
       query?: string
+    }
+    MarkChapter: {
+      /** Short noun-phrase title for the chapter (under 40 chars). Shown in the table of contents. */
+      title: string
+      /** Optional one-line summary of what this chapter covers. Shown on hover in the table of contents. */
+      summary?: string
     }
     McpTaskCheck: {
       /** The id of the background task, the same as for TaskStop. */
@@ -860,6 +850,7 @@ declare module 'claude-code' {
       /** Maximum number of results to return (default: 5) */
       max_results?: number
     }
+    wait: {}
     WaitForMcpServers: {
       /** Server names to wait for (default: all pending) */
       servers?: string[]
@@ -907,7 +898,7 @@ declare module 'claude-code' {
       blocked?: boolean
       /** One or two buttons that answer ask, your recommendation first; a second only when it is a realistic alternative. Needs ask. */
       actions?: Array<{
-        /** A reply: the button's text, which a click sends you as the user's message. 1-3 plain words, at most 24 characters ("Yes, fix 1", "Not now"). The first button is your pick, so no need to say so. Each word starts with a letter or digit. No quotes, code marks, arrows, emoji, @ or =. Write & only between blanks. */
+        /** A reply: the button's text, which a click sends you as the user's message. It must make sense without the question, so name what it acts on ("Deploy preview", not "Yes, deploy"). A no can stay short ("Not now"). 1-3 plain words, at most 24 characters. The first button is your pick, so no need to say so. Each word starts with a letter or digit. No quotes, code marks, arrows, emoji, @ or =. Write & only between blanks. */
         label: string
       } | {
         /** One of the app's own buttons, which asks you to check this turn's changes (verify) or, on an open pull request, to fix its failing checks, address its requested changes or resolve its merge conflicts. The app shows it only while that applies, so prefer a reply. */
@@ -1062,30 +1053,6 @@ declare module 'claude-code' {
       /** Path to the output file for checking agent progress */
       outputFile: string
     }
-    AppifactRepl: {
-      /** The script's stdout */
-      output: string
-      /** The script's stderr */
-      stderr: string
-      /** The script's exit code; null when a signal ended it or it never started */
-      exitCode: number | null
-      /** The signal that ended the script, if one did */
-      signal: string | null
-      /** Why the run ended without running the whole code: an interruption, or a spawn failure */
-      note?: string
-      /** What the script sent with claude.see(), one entry per call, as attached */
-      seen?: Array<{
-        /** The call's text block, fenced */
-        text: string
-        images: Array<{
-          media_type: "image/png" | "image/jpeg"
-          /** base64 */
-          data: string
-        }>
-      }>
-      /** The tools the script's artifact calls reached whose names this conversation's prompt did not yet carry: the tool_result opens with a tools-used-before-summary line naming them */
-      toolsUsed?: string[]
-    }
     Artifact: {
       created_from_type: true
       already_created?: true
@@ -1157,6 +1124,7 @@ declare module 'claude-code' {
           audience?: string
           outsiders_may_have_written?: true
           default?: string
+          pinned?: true
         }[]
         more?: boolean
         overflow?: boolean
@@ -1357,6 +1325,7 @@ declare module 'claude-code' {
           audience?: string
           outsiders_may_have_written?: true
           default?: string
+          pinned?: true
         }[]
         more?: boolean
         overflow?: boolean
@@ -1425,6 +1394,7 @@ declare module 'claude-code' {
             audience?: string
             outsiders_may_have_written?: true
             default?: string
+            pinned?: true
           }[]
           more?: boolean
           overflow?: boolean
@@ -1475,7 +1445,6 @@ declare module 'claude-code' {
           }
           skill_in_result: boolean
           capabilities_skill: boolean
-          repl_tool?: boolean
         }
       }
     } | {
@@ -1838,6 +1807,7 @@ declare module 'claude-code' {
         public_read?: true
         narrowed?: true
         single_page?: true
+        assets_undeclared?: true
         from_type?: true
         type?: {
           url: string
@@ -2049,6 +2019,7 @@ declare module 'claude-code' {
           audience?: string
           outsiders_may_have_written?: true
           default?: string
+          pinned?: true
         }[]
         more?: boolean
         overflow?: boolean
@@ -2249,6 +2220,7 @@ declare module 'claude-code' {
           audience?: string
           outsiders_may_have_written?: true
           default?: string
+          pinned?: true
         }[]
         more?: boolean
         overflow?: boolean
@@ -2317,6 +2289,7 @@ declare module 'claude-code' {
             audience?: string
             outsiders_may_have_written?: true
             default?: string
+            pinned?: true
           }[]
           more?: boolean
           overflow?: boolean
@@ -2367,7 +2340,6 @@ declare module 'claude-code' {
           }
           skill_in_result: boolean
           capabilities_skill: boolean
-          repl_tool?: boolean
         }
       }
     } | {
@@ -2730,6 +2702,7 @@ declare module 'claude-code' {
         public_read?: true
         narrowed?: true
         single_page?: true
+        assets_undeclared?: true
         from_type?: true
         type?: {
           url: string
@@ -2941,6 +2914,7 @@ declare module 'claude-code' {
           audience?: string
           outsiders_may_have_written?: true
           default?: string
+          pinned?: true
         }[]
         more?: boolean
         overflow?: boolean
@@ -3141,6 +3115,7 @@ declare module 'claude-code' {
           audience?: string
           outsiders_may_have_written?: true
           default?: string
+          pinned?: true
         }[]
         more?: boolean
         overflow?: boolean
@@ -3209,6 +3184,7 @@ declare module 'claude-code' {
             audience?: string
             outsiders_may_have_written?: true
             default?: string
+            pinned?: true
           }[]
           more?: boolean
           overflow?: boolean
@@ -3259,7 +3235,6 @@ declare module 'claude-code' {
           }
           skill_in_result: boolean
           capabilities_skill: boolean
-          repl_tool?: boolean
         }
       }
     } | {
@@ -3622,6 +3597,7 @@ declare module 'claude-code' {
         public_read?: true
         narrowed?: true
         single_page?: true
+        assets_undeclared?: true
         from_type?: true
         type?: {
           url: string
@@ -3833,6 +3809,7 @@ declare module 'claude-code' {
           audience?: string
           outsiders_may_have_written?: true
           default?: string
+          pinned?: true
         }[]
         more?: boolean
         overflow?: boolean
@@ -4033,6 +4010,7 @@ declare module 'claude-code' {
           audience?: string
           outsiders_may_have_written?: true
           default?: string
+          pinned?: true
         }[]
         more?: boolean
         overflow?: boolean
@@ -4101,6 +4079,7 @@ declare module 'claude-code' {
             audience?: string
             outsiders_may_have_written?: true
             default?: string
+            pinned?: true
           }[]
           more?: boolean
           overflow?: boolean
@@ -4151,7 +4130,6 @@ declare module 'claude-code' {
           }
           skill_in_result: boolean
           capabilities_skill: boolean
-          repl_tool?: boolean
         }
       }
     } | {
@@ -4514,6 +4492,7 @@ declare module 'claude-code' {
         public_read?: true
         narrowed?: true
         single_page?: true
+        assets_undeclared?: true
         from_type?: true
         type?: {
           url: string
@@ -4723,10 +4702,12 @@ declare module 'claude-code' {
       backgroundedByPlugin?: true
       /** @internal True if the command was moved to the background so a message queued for the model could reach it */
       backgroundedToDeliverMessage?: boolean
-      /** @internal True if nobody asked for that move: a subagent's message or report behind a minute-old command, or a person's behind a command that sleeps or, in a Project, is a minute old */
+      /** @internal True if nobody asked for that move */
       backgroundedForAgentReport?: true
       /** Set when the command hit its timeout and was auto-backgrounded; the timeout value in ms */
       timedOutAfterMs?: number
+      /** @internal The time limit in ms of a command started in the background, set only when it is shorter than the requested timeout */
+      backgroundTimeoutCutToMs?: number
       /** @internal True if the async subagent foreground cap shortened the command's timeout */
       subagentCapApplied?: true
       /** Model-facing note that the session cwd was not changed by a backgrounded command containing a directory-change builtin (cd/pushd/popd/chdir) */
@@ -4809,11 +4790,6 @@ declare module 'claude-code' {
       viewedImagePaths?: string[]
       /** @internal Set when the output of a test run, a build, a type check or a linter reports a failure and the exit code can be another program's, as after a pipe: 'tests' for failed tests, 'other' for the rest, such as coverage or a file that did not load. Read from printed text, for rendering. */
       hiddenRunFailure?: "tests" | "other"
-    }
-    ClaudeDesign: {
-      operation: string
-      content: {}[]
-      isError?: boolean
     }
     CronCreate: {
       id: string
@@ -4969,7 +4945,7 @@ declare module 'claude-code' {
       worktreePath: string
       worktreeBranch?: string
       message: string
-      /** @internal Told to the model and shown to the person where the sandbox stays on only through this move, or where commands are refused after it. */
+      /** @internal Told to the model and shown to the person where the sandbox or rules stay on only through this move, or where commands are refused after it. */
       sandboxNote?: string
     }
     ExitPlanMode: {
@@ -5002,7 +4978,7 @@ declare module 'claude-code' {
       message: string
       /** @internal What the mod that removed the worktree said of getting the work back. */
       releaseNote?: string
-      /** @internal Told to the model and shown to the person where the sandbox stays on only through this move, or where commands are refused after it. */
+      /** @internal Told to the model and shown to the person where the sandbox or rules stay on only through this move, or where commands are refused after it. */
       sandboxNote?: string
     }
     FetchInboxMessage: {
@@ -5182,6 +5158,7 @@ declare module 'claude-code' {
       /** Number of files containing results */
       fileCount?: number
     }
+    MarkChapter: {}
     McpTaskCheck: {
       /** What came of the call */
       message: string
@@ -5318,12 +5295,14 @@ declare module 'claude-code' {
     Projects: {
       method: "project_info"
       notice?: string
+      dates_notice?: string
       name: string
       description: string
       instructions: string
       docs: Array<{
         path: string
         created_at: string | null
+        updated_at?: string
       }>
       files?: Array<{
         path: string
@@ -5350,6 +5329,8 @@ declare module 'claude-code' {
       /** @internal Size in UTF-8 bytes of the document's whole text. Set only when the text is in local_file and project_read had a token limit on inline text. */
       size_bytes?: number
       created_at: string | null
+      updated_at?: string
+      dates_notice?: string
     } | {
       method: "project_search"
       notice?: string
@@ -5358,6 +5339,7 @@ declare module 'claude-code' {
         name?: string
         doc_uuid?: string
         text?: string
+        updated_at?: string
         image_attached?: boolean
         page?: number
       }[]
@@ -5505,10 +5487,10 @@ declare module 'claude-code' {
         mediaType: "image/jpeg" | "image/png" | "image/gif" | "image/webp"
         /** Why the page could not be processed as an image; set only when base64 is empty */
         error?: string
-        /** @internal The page's text layer. Set only when the call named no page range and the PDF was too large to read whole */
+        /** @internal The page's text layer. Set only when the call named no page range */
         text?: string
       }>
-      /** @internal Each page's text layer, in page order, '' for a page with none. Set only when the call named no page range and the PDF was too long to read whole; there are then no page images */
+      /** @internal Each page's text layer, in page order, '' for a page with none. Set only when the call named no page range and the PDF was too long to read whole; `pages` then holds at most the image of page 1 */
       pageTexts?: string[]
     }
     ReadCloudSession: {
@@ -5525,6 +5507,8 @@ declare module 'claude-code' {
         /** Child MIME type */
         mimeType?: string
       }>
+      /** How many more children the directory has than are listed */
+      leftOut?: number
       /** Human-readable error when the server could not list the directory */
       error?: string
     }
@@ -5732,6 +5716,12 @@ declare module 'claude-code' {
         opens_by_path?: boolean
       }[]
       rendered_locally?: boolean
+      hidden_parts?: {
+        comments?: number
+        tracked_changes?: number
+        hidden_sheets?: number
+        hidden_slides?: number
+      }[]
     }
     SendUserMessage: {
       /** The message */
@@ -5917,6 +5907,9 @@ declare module 'claude-code' {
         errorCode?: string
         error?: string
       }[]
+    }
+    wait: {
+      said: string
     }
     WaitForMcpServers: {
       ready: boolean
