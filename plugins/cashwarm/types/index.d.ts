@@ -44,6 +44,7 @@ export interface Track {
   readonly open: GapRecord
   readonly pendingSince: number | null
   readonly isPrefixStale: boolean
+  readonly requests?: number
 }
 
 export type Period = 'session' | 'week' | 'all'

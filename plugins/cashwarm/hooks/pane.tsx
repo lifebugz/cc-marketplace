@@ -33,6 +33,8 @@ import {
 } from './view'
 
 export interface PaneActions {
+  readonly warmNow: () => void
+  readonly warmAll: () => Promise<unknown>
   readonly toggle: () => Promise<unknown>
   readonly setWindow: (hours: number) => Promise<unknown>
   readonly setPeriod: (period: Period) => Promise<unknown>
@@ -238,6 +240,14 @@ export function richPane(
       <Box flexDirection="column" padding={1} borderStyle="round">
         <Text weight="semibold">Refresh plan</Text>
         <Text dimColor>{planWords(board)}</Text>
+        <Box gap={1}>
+          <Button key="now" label="Refresh now" onPress={actions.warmNow} />
+          <Button
+            key="all"
+            label="Refresh all open chats"
+            onPress={actions.warmAll}
+          />
+        </Box>
         {board.planned.length > 0 && board.warmUntil !== null && (
           <Svg
             source={timelineSvg(
@@ -426,6 +436,18 @@ export function terminalPane(
           hotkey="r"
           label={settings.isEnabled ? 'turn off' : 'turn on'}
           onPress={actions.toggle}
+        />
+        <Button
+          key="now"
+          hotkey="n"
+          label="refresh now"
+          onPress={actions.warmNow}
+        />
+        <Button
+          key="all"
+          hotkey="a"
+          label="refresh all"
+          onPress={actions.warmAll}
         />
       </Box>
       {isLost && (

@@ -103,6 +103,27 @@ async function live($: Engine, clock: MockClock | null): Promise<void> {
   await clock?.advance(18 * MINUTE)
 }
 
+async function secondTurn($: Engine, clock: MockClock | null): Promise<void> {
+  const stream = $.turn.step({
+    turnId: 'turn-2',
+    index: 0,
+    model: MODEL,
+    messageCount: 5,
+  })
+  let step = await stream.next()
+  while (step.done !== true) {
+    step = await stream.next()
+  }
+  await $.turn.complete({
+    turnId: 'turn-2',
+    answer: 'ok',
+    durationMs: 1000,
+    isAborted: false,
+    reason: 'answer',
+  })
+  await clock?.advance(2 * MINUTE)
+}
+
 describe('the pane', () => {
   test('shows the cache state, the plan and the money on every surface that draws', async ($, on) => {
     const seen = world(on)
@@ -421,6 +442,53 @@ describe('the pane', () => {
     await ui.press({ key: 'reset' })
     expect(seen.stored.has('s:other')).toBe(false)
     expect(await ui.find({ text: /cost you/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('refreshes this chat from its button, in the terminal and outside it', async ($, on) => {
+    const seen = world(on)
+    await live($, seen.clock)
+    await secondTurn($, seen.clock)
+
+    for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.press({ key: 'now' })
+      await seen.clock?.advance(2 * MINUTE)
+      expect(seen.barToasts.at(-1)?.text).toMatch(
+        /^refreshed ≈ \$0\.\d\d · warm until \d\d:\d\d$/,
+      )
+      await ui.unmount()
+    }
+    expect(seen.prompts).toHaveLength(3)
+  })
+
+  test('asks every open chat from its button, and shows the summary 12 seconds later', async ($, on) => {
+    const seen = world(on)
+    await live($, seen.clock)
+    await secondTurn($, seen.clock)
+
+    for (const surface of ['terminal', 'vscode'] as const) {
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.press({ key: 'all' })
+      await seen.clock?.advance(12 * 1000)
+      await ui.unmount()
+    }
+    expect(seen.prompts).toHaveLength(1)
+    expect(seen.barToasts.map(toast => toast.text)).toEqual([
+      'asked every open chat to refresh · summary in 12s',
+      expect.stringMatching(/^refreshed 1 chat ≈ \$0\.\d\d \(shop\)$/),
+      'asked every open chat to refresh · summary in 12s',
+      'refreshed 0 chats · 1 already fresh (shop)',
+    ])
+  })
+
+  test('gives the terminal a key for each of the two refreshes', async ($, on) => {
+    const seen = world(on)
+    await live($, seen.clock)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+    expect((await ui.find({ key: 'now' }))?.props['hotkey']).toBe('n')
+    expect((await ui.find({ key: 'all' }))?.props['hotkey']).toBe('a')
     await ui.unmount()
   })
 

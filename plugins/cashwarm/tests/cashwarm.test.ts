@@ -6,9 +6,10 @@ import type {
 import type { Engine, MockClock } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
-import { coldExtra, ratesFor } from '../hooks/money'
+import { TITLE_ROWS, answerOf, callOf } from '../hooks/calls'
+import { coldExtra, costOf, ratesFor } from '../hooks/money'
 import { NO_GAP, NO_TOTALS, sessionStatsOf, totalsFrom } from '../hooks/stats'
-import { clock } from '../hooks/view'
+import { clock, usd } from '../hooks/view'
 import type { GapRecord } from '../types'
 
 import {
@@ -18,6 +19,7 @@ import {
   PREFIX,
   SESSION,
   START,
+  TRANSCRIPT,
   turnUsage,
   warmReply,
   world,
@@ -99,6 +101,11 @@ async function finish($: Engine): Promise<void> {
 async function ask($: Engine): Promise<void> {
   await request($)
   await finish($)
+}
+
+async function talk($: Engine): Promise<void> {
+  await ask($)
+  await ask($)
 }
 
 function hhmm(sinceStartMs: number): string {
@@ -774,4 +781,681 @@ describe('idle compaction', () => {
       expect(seen.prompts).toHaveLength(1)
     },
   )
+})
+
+const NOW = {
+  command: 'cashwarm',
+  args: 'now',
+  origin: { kind: 'composer' },
+  presentation: { isFullscreen: true, columns: 120 },
+} as const
+const ALL = { ...NOW, args: 'all' } as const
+const HEADLESS = { ...NOW, command: 'cashwarm-all', args: '' } as const
+const WARM_FORK = {
+  input: 49,
+  output: 4,
+  read: PREFIX,
+  write5m: 100,
+  write1h: 0,
+}
+const COLD_WORDS =
+  'not refreshed: the cache is cold, a refresh would re-write the whole conversation'
+
+function warmForkCost(): string {
+  const rates = ratesFor(MODEL, PREFIX)
+  return rates === undefined ? 'no price' : usd(costOf(rates, WARM_FORK))
+}
+
+function refreshRows(files: ReadonlyMap<string, string>): string[] {
+  return [...files.values()]
+    .flatMap(text => text.split('\n'))
+    .filter(line => line.includes('"event":"refresh"'))
+}
+
+function answerKeys(stored: ReadonlyMap<string, unknown>): string[] {
+  return [...stored.keys()].filter(key => key.startsWith('answer:'))
+}
+
+describe('/cashwarm now', () => {
+  test(
+    'refreshes this chat though refreshing is off, counts the cost and gives the new expiry',
+    { options: { enabled: false } },
+    async ($, on) => {
+      const seen = world(on)
+      await begin($)
+      await talk($)
+      await wait(seen.clock, 10 * MINUTE)
+
+      expect(await $.command.run(NOW)).toEqual({})
+      await wait(seen.clock, 0)
+
+      expect(seen.prompts).toHaveLength(1)
+      const [gap] = gaps(seen.stored)
+      expect(gap?.refreshes).toBe(1)
+      expect(gap?.spentUsd).toBeGreaterThan(0)
+      expect(seen.barToasts.at(-1)).toEqual({
+        text: `refreshed \u2248 ${warmForkCost()} \u00b7 warm until ${hhmm(70 * MINUTE)}`,
+        key: 'cashwarm',
+      })
+      expect(refreshRows(seen.files)).toHaveLength(1)
+      expect(refreshRows(seen.files)[0]).toContain('"by":"you"')
+      expect(lastStatus(seen.statuses)).toContain(
+        `\u25cf warm 60m \u00b7 expires ${hhmm(70 * MINUTE)} \u00b7 refresh off`,
+      )
+      expect(seen.opened).toEqual([])
+    },
+  )
+
+  test(
+    'refreshes after the window ended',
+    { options: { windowHours: 0.2 } },
+    async ($, on) => {
+      const seen = world(on)
+      await begin($)
+      await talk($)
+      await wait(seen.clock, 30 * MINUTE)
+      await $.command.run(NOW)
+      await wait(seen.clock, 0)
+
+      expect(seen.prompts).toHaveLength(1)
+      expect(lastStatus(seen.statuses)).toContain(
+        `expires ${hhmm(90 * MINUTE)} \u00b7 0.2h reached, no more refreshes`,
+      )
+    },
+  )
+
+  test(
+    'sends nothing for a cold cache and says why',
+    { options: { enabled: false } },
+    async ($, on) => {
+      const seen = world(on)
+      await begin($)
+      await talk($)
+      await wait(seen.clock, 61 * MINUTE)
+      await $.command.run(NOW)
+      await wait(seen.clock, 0)
+
+      expect(seen.prompts).toEqual([])
+      expect(seen.barToasts.at(-1)?.text).toBe(COLD_WORDS)
+      expect(gaps(seen.stored)).toEqual([])
+      expect(refreshRows(seen.files)).toEqual([])
+    },
+  )
+
+  test('sends nothing while the chat has made one request only, and says why', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await ask($)
+    await wait(seen.clock, 10 * MINUTE)
+    await $.command.run(NOW)
+    await wait(seen.clock, 0)
+
+    expect(seen.prompts).toEqual([])
+    expect(seen.barToasts.at(-1)?.text).toBe(
+      'not refreshed: one request on this cache so far, a refresh would re-write about half of it',
+    )
+    expect(gaps(seen.stored)).toEqual([])
+  })
+
+  test('leaves the automatic refreshes alone when it fails three times', async ($, on) => {
+    const seen = world(on)
+    const failure = {
+      isAnswered: false,
+      reason: 'api-error',
+      status: 529,
+      error: 'overloaded',
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+      },
+    } as const
+    seen.replies.push(failure, failure, failure)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    for (let tries = 0; tries < 3; tries += 1) {
+      await $.command.run(NOW)
+      await wait(seen.clock, 0)
+      expect(seen.barToasts.at(-1)?.text).toBe('the refresh failed')
+    }
+    expect(seen.prompts).toHaveLength(3)
+    expect(lastStatus(seen.statuses)).not.toContain('stopped')
+
+    await wait(seen.clock, 46 * MINUTE)
+    expect(seen.prompts).toHaveLength(4)
+    expect(lastStatus(seen.statuses)).toMatch(/\u25cf warm \d+m \u00b7 expires/)
+  })
+
+  test('says what a refresh cost that found the cache gone', async ($, on) => {
+    const seen = world(on)
+    seen.replies.push(warmReply(30_000))
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    await $.command.run(NOW)
+    await wait(seen.clock, 0)
+
+    expect(seen.barToasts.at(-1)?.text).toMatch(
+      /^the refresh found the cache gone and re-wrote the conversation \u2248 \$0\.\d+$/,
+    )
+    expect(gaps(seen.stored)[0]?.misses).toBe(1)
+  })
+
+  test('says what a refresh cost that a new request overtook', async ($, on) => {
+    const seen = world(on, { slowForkMs: 30 * 1000 })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    await $.command.run(NOW)
+    await wait(seen.clock, 1000)
+    await ask($)
+    await wait(seen.clock, 30 * 1000)
+
+    expect(seen.prompts).toHaveLength(1)
+    expect(seen.barToasts.at(-1)?.text).toBe(
+      `refreshed \u2248 ${warmForkCost()} \u00b7 warm until ${hhmm(70 * MINUTE + 1000)}`,
+    )
+  })
+
+  test('says what a refresh cost when the conversation was reset meanwhile', async ($, on) => {
+    const seen = world(on, { slowForkMs: 30 * 1000 })
+    on('session.compact', (_$, e) => ({ messages: e.messages }))
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    await $.command.run(NOW)
+    await wait(seen.clock, 1000)
+    await $.session.compact({ trigger: 'manual', messages: SAID })
+    await wait(seen.clock, 30 * 1000)
+
+    expect(seen.barToasts.at(-1)?.text).toBe(
+      `the conversation was reset during the refresh \u2248 ${warmForkCost()}`,
+    )
+    expect(gaps(seen.stored)[0]?.refreshes).toBe(1)
+  })
+
+  test('pays once when asked twice in a row', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    await $.command.run(NOW)
+    await wait(seen.clock, 10 * 1000)
+    await $.command.run(NOW)
+    await wait(seen.clock, 0)
+
+    expect(seen.prompts).toHaveLength(1)
+    expect(seen.barToasts.at(-1)?.text).toBe(
+      'not refreshed: the cache was warmed less than a minute ago',
+    )
+  })
+
+  test('sends nothing while a request of the conversation is in flight', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    turns += 1
+    const stream = $.turn.step({
+      turnId: `turn-${String(turns)}`,
+      index: 0,
+      model: MODEL,
+      messageCount: 5,
+    })
+    await stream.next()
+    await $.command.run(NOW)
+    await wait(seen.clock, 0)
+
+    expect(seen.prompts).toEqual([])
+    expect(seen.barToasts.at(-1)?.text).toBe(
+      'not refreshed: a request is in flight, and it refreshes the cache itself',
+    )
+  })
+
+  test('says how it is used for any other word, and leaves the pane alone', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+
+    expect(await $.command.run({ ...NOW, args: 'later' })).toEqual({})
+    expect(seen.barToasts.at(-1)?.text).toBe(
+      'usage: /cashwarm \u00b7 /cashwarm now \u00b7 /cashwarm all',
+    )
+    expect(seen.opened).toEqual([])
+  })
+})
+
+describe('a call to refresh every open chat', () => {
+  test('is answered once, with the cost of the refresh', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    seen.stored.set('call', { id: 'elsewhere:1', at: START + 10 * MINUTE })
+    await wait(seen.clock, 4 * TICK)
+
+    expect(seen.prompts).toHaveLength(1)
+    const answer = answerOf(seen.stored.get(`answer:elsewhere:1/${SESSION}`))
+    expect(answer?.id).toBe('elsewhere:1')
+    expect(answer?.state).toBe('refreshed')
+    expect(answer?.usd).toBe(gaps(seen.stored)[0]?.spentUsd)
+    expect(refreshRows(seen.files)[0]).toContain('"by":"all"')
+  })
+
+  test(
+    'is answered with the reason where the cache is cold',
+    { options: { enabled: false } },
+    async ($, on) => {
+      const seen = world(on)
+      await begin($)
+      await talk($)
+      await wait(seen.clock, 61 * MINUTE)
+      seen.stored.set('call', { id: 'elsewhere:1', at: START + 61 * MINUTE })
+      await wait(seen.clock, TICK)
+
+      expect(seen.prompts).toEqual([])
+      const answer = answerOf(seen.stored.get(`answer:elsewhere:1/${SESSION}`))
+      expect(answer?.state).toBe('cold')
+      expect(answer?.usd).toBe(0)
+    },
+  )
+
+  test('sends no refresh when its answer cannot be written', async ($, on) => {
+    const seen = world(on, {
+      deniedWrites: [`answer:elsewhere:1/${SESSION}`],
+    })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    seen.stored.set('call', { id: 'elsewhere:1', at: START + 10 * MINUTE })
+    await wait(seen.clock, 4 * TICK)
+
+    expect(seen.prompts).toEqual([])
+    expect(answerKeys(seen.stored)).toEqual([])
+    expect(lastStatus(seen.statuses)).toMatch(/\u25cf warm 50m/)
+  })
+
+  test('is ignored once it is 30 seconds old', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    seen.stored.set('call', {
+      id: 'elsewhere:1',
+      at: START + 10 * MINUTE - 30 * 1000,
+    })
+    await wait(seen.clock, 4 * TICK)
+
+    expect(seen.prompts).toEqual([])
+    expect(answerKeys(seen.stored)).toEqual([])
+  })
+
+  test('is ignored where the stored value is not a call', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    seen.stored.set('call', 'now')
+    await wait(seen.clock, 4 * TICK)
+
+    expect(seen.prompts).toEqual([])
+    expect(answerKeys(seen.stored)).toEqual([])
+  })
+})
+
+describe('saying that this chat is open', () => {
+  test('writes it on the first tick, then once a minute', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    expect(seen.stored.has(`open:${SESSION}`)).toBe(false)
+
+    await wait(seen.clock, TICK)
+    expect(seen.stored.get(`open:${SESSION}`)).toEqual({
+      at: START + TICK,
+      title: '',
+      dir: '/work/shop',
+    })
+    await wait(seen.clock, 55 * 1000)
+    expect(seen.stored.get(`open:${SESSION}`)).toEqual({
+      at: START + TICK,
+      title: '',
+      dir: '/work/shop',
+    })
+    await wait(seen.clock, TICK)
+    expect(seen.stored.get(`open:${SESSION}`)).toEqual({
+      at: START + TICK + MINUTE,
+      title: '',
+      dir: '/work/shop',
+    })
+  })
+
+  test('takes it back when the session ends', async ($, on) => {
+    const seen = world(on)
+    on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+    await begin($)
+    await wait(seen.clock, TICK)
+    await $.session.end({
+      reason: 'prompt_input_exit',
+      sessionId: SESSION,
+      resume: { id: SESSION },
+    })
+    expect(seen.stored.has(`open:${SESSION}`)).toBe(false)
+
+    await wait(seen.clock, 2 * MINUTE)
+    expect(seen.stored.has(`open:${SESSION}`)).toBe(false)
+  })
+
+  test('says it again in the session that follows /clear', async ($, on) => {
+    const seen = world(on)
+    on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+    on('classic.SessionStart', () => ({}))
+    await begin($)
+    await wait(seen.clock, TICK)
+    await $.session.end({
+      reason: 'clear',
+      sessionId: SESSION,
+      resume: { id: SESSION },
+    })
+    await $.classic.SessionStart({ source: 'clear' })
+    await wait(seen.clock, TICK)
+
+    expect(seen.stored.has(`open:${SESSION}`)).toBe(true)
+  })
+
+  test('writes nothing where no surface is attached', async ($, on) => {
+    const seen = world(on, { surfaces: [] })
+    await $.session.start({ cwd: '/work', surface: null, isInteractive: false })
+    await wait(seen.clock, 2 * MINUTE)
+
+    expect([...seen.stored.keys()]).toEqual([])
+  })
+})
+
+describe('the title and the folder a chat gives', () => {
+  test('are the folder alone until the conversation file holds a title', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await wait(seen.clock, TICK)
+
+    expect(seen.stored.get(`open:${SESSION}`)).toEqual({
+      at: START + TICK,
+      title: '',
+      dir: '/work/shop',
+    })
+    expect(seen.commands).toEqual([['grep', '-E', TITLE_ROWS, TRANSCRIPT]])
+  })
+
+  test('take the title Claude Code generated, after the turn that brought it', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await wait(seen.clock, TICK)
+    seen.titleRows.push(
+      '{"type":"ai-title","aiTitle":"Fix the login bug","sessionId":"s"}',
+    )
+    await talk($)
+    await wait(seen.clock, MINUTE)
+
+    expect(seen.stored.get(`open:${SESSION}`)).toEqual({
+      at: START + TICK + MINUTE,
+      title: 'Fix the login bug',
+      dir: '/work/shop',
+    })
+  })
+
+  test('follow /rename on the next tick and leave the command as it was', async ($, on) => {
+    const seen = world(on)
+    on('command.run', { command: 'rename' }, () => ({ text: 'renamed' }))
+    await begin($)
+    await wait(seen.clock, TICK)
+    seen.titleRows.push(
+      '{"type":"ai-title","aiTitle":"Fix the login bug","sessionId":"s"}',
+      '{"type":"custom-title","customTitle":"taxes 2026","sessionId":"s"}',
+    )
+
+    expect(
+      await $.command.run({ ...NOW, command: 'rename', args: 'taxes 2026' }),
+    ).toEqual({ text: 'renamed' })
+    await wait(seen.clock, TICK)
+    expect(seen.stored.get(`open:${SESSION}`)).toEqual({
+      at: START + 2 * TICK,
+      title: 'taxes 2026',
+      dir: '/work/shop',
+    })
+  })
+
+  test('read the conversation file once, and not again while nothing happens', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await wait(seen.clock, 5 * MINUTE)
+
+    expect(seen.commands).toHaveLength(1)
+  })
+
+  test('show the folder from the home folder', async ($, on) => {
+    const seen = world(on, {
+      root: '/Users/sam/work/shop',
+      env: { HOME: '/Users/sam' },
+    })
+    await begin($)
+    await wait(seen.clock, TICK)
+
+    expect(seen.stored.get(`open:${SESSION}`)).toEqual({
+      at: START + TICK,
+      title: '',
+      dir: '~/work/shop',
+    })
+  })
+
+  test('are the folder alone where the conversation file cannot be searched', async ($, on) => {
+    const seen = world(on, { hasNoGrep: true })
+    seen.titleRows.push(
+      '{"type":"custom-title","customTitle":"taxes 2026","sessionId":"s"}',
+    )
+    await begin($)
+    await wait(seen.clock, TICK)
+
+    expect(seen.stored.get(`open:${SESSION}`)).toEqual({
+      at: START + TICK,
+      title: '',
+      dir: '/work/shop',
+    })
+  })
+
+  test('search nothing where the session keeps no conversation file', async ($, on) => {
+    const seen = world(on, { hasNoTranscript: true })
+    await begin($)
+    await wait(seen.clock, TICK)
+
+    expect(seen.commands).toEqual([])
+    expect(seen.stored.has(`open:${SESSION}`)).toBe(true)
+  })
+
+  test('go into the answer to a call', async ($, on) => {
+    const seen = world(on)
+    seen.titleRows.push(
+      '{"type":"custom-title","customTitle":"taxes 2026","sessionId":"s"}',
+    )
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    seen.stored.set('call', { id: 'elsewhere:1', at: START + 10 * MINUTE })
+    await wait(seen.clock, 2 * TICK)
+
+    const answer = answerOf(seen.stored.get(`answer:elsewhere:1/${SESSION}`))
+    expect(answer?.title).toBe('taxes 2026')
+    expect(answer?.dir).toBe('/work/shop')
+  })
+})
+
+describe('/cashwarm all', () => {
+  test('asks every open chat, sums up the answers of its own call and clears them', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+
+    expect(await $.command.run(ALL)).toEqual({})
+    const call = callOf(seen.stored.get('call'))
+    expect(call?.at).toBe(START + 10 * MINUTE)
+    seen.stored.set('answer:elsewhere', {
+      id: call?.id,
+      at: START + 10 * MINUTE,
+      state: 'cold',
+      usd: 0,
+      title: 'api',
+      dir: '/work/web',
+    })
+    seen.stored.set('answer:long-ago', {
+      id: 'an-old-call',
+      at: START,
+      state: 'busy',
+      usd: 0,
+    })
+    seen.stored.set('answer:another-asker', {
+      id: 'a-call-of-now',
+      at: START + 10 * MINUTE,
+      state: 'busy',
+      usd: 0,
+    })
+    await wait(seen.clock, 12 * 1000)
+
+    expect(seen.prompts).toHaveLength(1)
+    expect(seen.barToasts.map(toast => toast.text)).toEqual([
+      'asked every open chat to refresh \u00b7 summary in 12s',
+      `refreshed 1 chat \u2248 ${warmForkCost()} (shop) \u00b7 1 cold (api [web])`,
+    ])
+    expect(answerKeys(seen.stored)).toEqual(['answer:another-asker'])
+  })
+
+  test('keeps the answers of two calls that overlap apart', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    await $.command.run(ALL)
+    await wait(seen.clock, 6 * 1000)
+    await $.command.run(ALL)
+    await wait(seen.clock, 12 * 1000)
+
+    expect(seen.prompts).toHaveLength(1)
+    expect(seen.barToasts.map(toast => toast.text)).toEqual([
+      'asked every open chat to refresh \u00b7 summary in 12s',
+      'asked every open chat to refresh \u00b7 summary in 12s',
+      `refreshed 1 chat \u2248 ${warmForkCost()} (shop)`,
+      'refreshed 0 chats \u00b7 1 already fresh (shop)',
+    ])
+    expect(answerKeys(seen.stored)).toEqual([])
+  })
+
+  test('counts an open chat that gave no answer, and forgets one that stopped saying it is open', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 10 * MINUTE)
+    seen.stored.set('open:silent', {
+      at: START + 9 * MINUTE,
+      title: 'taxes',
+      dir: '/work/home',
+    })
+    seen.stored.set('open:long-closed', { at: START + 6 * MINUTE })
+    await $.command.run(ALL)
+    await wait(seen.clock, 12 * 1000)
+
+    expect(seen.barToasts.at(-1)?.text).toBe(
+      `refreshed 1 chat \u2248 ${warmForkCost()} (shop) \u00b7 1 did not answer (taxes [home])`,
+    )
+    expect(seen.stored.has('open:silent')).toBe(true)
+    expect(seen.stored.has('open:long-closed')).toBe(false)
+  })
+
+  test('under claude -p counts the open chats that gave no answer', async ($, on) => {
+    const seen = world(on, {
+      surfaces: [],
+      store: {
+        'open:one': { at: START, title: 'api', dir: '/work/web' },
+        'open:two': { at: START, title: 'taxes', dir: '/work/home' },
+      },
+    })
+    await $.session.start({ cwd: '/work', surface: null, isInteractive: false })
+    let text: string | undefined
+    const answered = $.command.run(HEADLESS).then(answer => {
+      text = answer.text ?? 'no text'
+    })
+    await wait(seen.clock, 0)
+    const call = callOf(seen.stored.get('call'))
+    seen.stored.set(`answer:${call?.id ?? ''}/one`, {
+      id: call?.id,
+      at: START + 1000,
+      state: 'cold',
+      usd: 0,
+      title: 'api',
+      dir: '/work/web',
+    })
+    await wait(seen.clock, 9 * 1000)
+    await answered
+
+    expect(text).toBe(
+      [
+        'refreshed 0 chats \u00b7 1 cold \u00b7 1 did not answer',
+        '  cold            api    /work/web',
+        '  did not answer  taxes  /work/home',
+      ].join('\n'),
+    )
+    expect(seen.stored.has(`open:${SESSION}`)).toBe(false)
+  })
+
+  test('under claude -p asks, waits 9 seconds and answers with the summary as text', async ($, on) => {
+    const seen = world(on, { surfaces: [] })
+    await $.session.start({ cwd: '/work', surface: null, isInteractive: false })
+    let text: string | undefined
+    const answered = $.command.run(HEADLESS).then(answer => {
+      text = answer.text ?? 'no text'
+    })
+    await wait(seen.clock, 0)
+    const call = callOf(seen.stored.get('call'))
+    seen.stored.set('answer:one', {
+      id: call?.id,
+      at: START + 1000,
+      state: 'refreshed',
+      usd: 0.07,
+      title: 'api',
+      dir: '/work/web',
+    })
+    seen.stored.set('answer:two', {
+      id: call?.id,
+      at: START + 1000,
+      state: 'working',
+      usd: 0,
+      title: 'taxes',
+      dir: '/work/home',
+    })
+    await wait(seen.clock, 8 * 1000)
+    expect(text).toBeUndefined()
+
+    await wait(seen.clock, 1000)
+    await answered
+    expect(text).toBe(
+      [
+        'refreshed 1 chat \u2248 $0.07 \u00b7 1 still refreshing',
+        '  refreshed \u2248 $0.07  api    /work/web',
+        '  still refreshing   taxes  /work/home',
+      ].join('\n'),
+    )
+    expect(seen.prompts).toEqual([])
+    expect(seen.toasts).toEqual([])
+    expect(answerKeys(seen.stored)).toEqual([])
+  })
+
+  test('typed as /cashwarm-all in a terminal, answers with toasts and no text', async ($, on) => {
+    const seen = world(on)
+    await begin($)
+
+    expect(await $.command.run(HEADLESS)).toEqual({})
+    await wait(seen.clock, 12 * 1000)
+    expect(seen.barToasts.map(toast => toast.text)).toEqual([
+      'asked every open chat to refresh \u00b7 summary in 12s',
+      'refreshed 0 chats \u00b7 1 nothing cached (shop)',
+    ])
+  })
 })

@@ -1,6 +1,6 @@
 {
   "name": "cashwarm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Keeps the prompt cache of an idle conversation warm, shows when it expires, and counts what the refreshes cost against what they saved. Adds nothing to what Claude reads.",
   "author": {
     "name": "lifebugz"
