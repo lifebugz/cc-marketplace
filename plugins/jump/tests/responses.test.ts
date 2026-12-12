@@ -1,0 +1,310 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import type { Message, Sighting, Stop, View } from '../hooks/responses'
+import {
+  besideOf,
+  firstLineOf,
+  jumpAfter,
+  rowOf,
+  sightingAtTop,
+  sightingOf,
+  stopsOf,
+  targetOf,
+} from '../hooks/responses'
+
+const TURNS: readonly Message[] = [
+  { role: 'user', text: 'Find the bug', uuid: 'u1' },
+  { role: 'assistant', text: '', uuid: 'think1' },
+  { role: 'assistant', text: 'I will read the log first.', uuid: 'a1' },
+  { role: 'assistant', text: '', uuid: 'tool1' },
+  { role: 'user', text: '', uuid: 'result1', toolResults: [{}] },
+  { role: 'assistant', text: '\n## The cause\nA missing await.', uuid: 'a2' },
+  { role: 'user', text: 'Fix it', uuid: 'u2' },
+  { role: 'assistant', text: '', uuid: 'tool2' },
+  { role: 'user', text: '', uuid: 'result2', toolResults: [{}] },
+  { role: 'user', text: 'And add a test', uuid: 'u3' },
+  { role: 'assistant', text: '- Fixed\n- Tested', uuid: 'a3' },
+]
+
+const STOPS: readonly Stop[] = ['a', 'b', 'c', 'd'].map(id => ({
+  id,
+  firstLine: `answer ${id}`,
+}))
+
+const NOW = 10_000
+
+function shown(first: number, last: number, of: number, at = NOW): Sighting {
+  const sighting = sightingOf(undefined, { first, last, of }, at)
+  if (sighting === undefined) {
+    throw new Error('a shown row always makes a sighting')
+  }
+  return sighting
+}
+
+function gone(before: Sighting, at = NOW): Sighting {
+  const sighting = sightingOf(before, null, at)
+  if (sighting === undefined) {
+    throw new Error('a row that was shown always leaves a sighting')
+  }
+  return sighting
+}
+
+function view(
+  seen: Readonly<Record<string, Sighting>>,
+  rest: Partial<View> = {},
+): View {
+  return {
+    sightings: new Map(Object.entries(seen)),
+    isAtBottom: false,
+    jumped: undefined,
+    ...rest,
+  }
+}
+
+describe('the stops of a conversation', () => {
+  test('final keeps the last text of each turn', () => {
+    expect(stopsOf(TURNS.map(rowOf), 'final')).toEqual([
+      { id: 'a2', firstLine: 'The cause' },
+      { id: 'a3', firstLine: 'Fixed' },
+    ])
+  })
+
+  test('every keeps each text block, and no row without text', () => {
+    expect(stopsOf(TURNS.map(rowOf), 'every').map(stop => stop.id)).toEqual([
+      'a1',
+      'a2',
+      'a3',
+    ])
+  })
+
+  test('a turn of tool calls alone has no stop', () => {
+    const toolsOnly = TURNS.slice(6, 9)
+
+    expect(stopsOf(toolsOnly.map(rowOf), 'final')).toEqual([])
+    expect(stopsOf(toolsOnly.map(rowOf), 'every')).toEqual([])
+  })
+
+  test('a row that has no id is no stop', () => {
+    const rows = [rowOf({ role: 'assistant', text: 'Done.' })]
+
+    expect(stopsOf(rows, 'every')).toEqual([])
+  })
+
+  test('the first line skips blank lines and the markdown mark', () => {
+    expect(firstLineOf('\n\n  ### Plan  \nmore')).toBe('Plan')
+    expect(firstLineOf('> quoted')).toBe('quoted')
+    expect(firstLineOf('2 files changed')).toBe('2 files changed')
+    expect(firstLineOf('x'.repeat(500))).toHaveLength(200)
+  })
+})
+
+describe('what the screen reports become', () => {
+  test('a row cut at its top left upwards', () => {
+    expect(gone(shown(12, 33, 34))).toEqual({
+      kind: 'left',
+      at: NOW,
+      side: 'above',
+    })
+  })
+
+  test('a row cut at its bottom left downwards', () => {
+    expect(gone(shown(0, 9, 34))).toEqual({
+      kind: 'left',
+      at: NOW,
+      side: 'below',
+    })
+  })
+
+  test('a row that was never shown stays unknown', () => {
+    expect(sightingOf(undefined, null, NOW)).toBeUndefined()
+  })
+})
+
+describe('the list', () => {
+  test('the arrows step to the row beside the focused one', () => {
+    expect(besideOf(STOPS, 'b', 'previous')).toEqual(STOPS[0])
+    expect(besideOf(STOPS, 'b', 'next')).toEqual(STOPS[2])
+  })
+
+  test('there is no row past either end, or beside an unknown one', () => {
+    expect(besideOf(STOPS, 'a', 'previous')).toBeUndefined()
+    expect(besideOf(STOPS, 'd', 'next')).toBeUndefined()
+    expect(besideOf(STOPS, undefined, 'next')).toBeUndefined()
+  })
+})
+
+describe('where a key goes', () => {
+  test('from the bottom, previous is the newest response', () => {
+    const atBottom = view({}, { isAtBottom: true })
+
+    expect(targetOf(STOPS, atBottom, 'previous')).toEqual({
+      kind: 'stop',
+      index: 3,
+    })
+    expect(targetOf(STOPS, atBottom, 'next')).toEqual({ kind: 'bottom' })
+  })
+
+  test('from the bottom with the newest response whole on screen, previous is the one before', () => {
+    const atBottom = view({ d: shown(0, 5, 6) }, { isAtBottom: true })
+
+    expect(targetOf(STOPS, atBottom, 'previous')).toEqual({
+      kind: 'stop',
+      index: 2,
+    })
+    expect(targetOf(STOPS, atBottom, 'next')).toEqual({ kind: 'bottom' })
+  })
+
+  test('after a jump, the keys step one response each way', () => {
+    const afterJump = view(
+      { b: sightingAtTop(undefined, NOW) },
+      { jumped: { id: 'b', at: NOW } },
+    )
+
+    expect(targetOf(STOPS, afterJump, 'previous')).toEqual({
+      kind: 'stop',
+      index: 0,
+    })
+    expect(targetOf(STOPS, afterJump, 'next')).toEqual({
+      kind: 'stop',
+      index: 2,
+    })
+  })
+
+  test('a jump holds while its response keeps its start on screen', () => {
+    const jumped = jumpAfter({ id: 'b', at: NOW }, 'b', {
+      first: 0,
+      last: 14,
+      of: 34,
+    })
+    const afterJump = view({ b: shown(0, 14, 34, NOW + 5_000) }, { jumped })
+
+    expect(targetOf(STOPS, afterJump, 'next')).toEqual({
+      kind: 'stop',
+      index: 2,
+    })
+  })
+
+  test('a jump ends when its response leaves the screen or loses its start', () => {
+    const jumped = { id: 'b', at: NOW }
+
+    expect(jumpAfter(jumped, 'b', null)).toBeUndefined()
+    expect(
+      jumpAfter(jumped, 'b', { first: 6, last: 26, of: 34 }),
+    ).toBeUndefined()
+    expect(jumpAfter(jumped, 'c', null)).toBe(jumped)
+  })
+
+  test('in the middle of a response, previous is its own start', () => {
+    const inside = view({ b: shown(12, 30, 34) })
+
+    expect(targetOf(STOPS, inside, 'previous')).toEqual({
+      kind: 'stop',
+      index: 1,
+    })
+    expect(targetOf(STOPS, inside, 'next')).toEqual({ kind: 'stop', index: 2 })
+  })
+
+  test('a response that starts lower on the screen is the next one', () => {
+    const startsBelow = view({ c: shown(0, 9, 34) })
+
+    expect(targetOf(STOPS, startsBelow, 'next')).toEqual({
+      kind: 'stop',
+      index: 2,
+    })
+    expect(targetOf(STOPS, startsBelow, 'previous')).toEqual({
+      kind: 'stop',
+      index: 1,
+    })
+  })
+
+  test('with two responses on screen the upper one decides', () => {
+    const two = view({ b: shown(4, 9, 10), c: shown(0, 3, 20) })
+
+    expect(targetOf(STOPS, two, 'previous')).toEqual({
+      kind: 'stop',
+      index: 1,
+    })
+    expect(targetOf(STOPS, two, 'next')).toEqual({ kind: 'stop', index: 2 })
+  })
+
+  test('a short response that a jump left whole on screen still counts', () => {
+    const one = shown(0, 1, 2, NOW - 9_000)
+    const two = shown(0, 1, 2, NOW - 9_000)
+    const scrolledOn = view({
+      a: gone(sightingAtTop(one, NOW - 5_000)),
+      b: two,
+      c: shown(0, 12, 34),
+    })
+
+    expect(targetOf(STOPS, scrolledOn, 'previous')).toEqual({
+      kind: 'stop',
+      index: 0,
+    })
+    expect(targetOf(STOPS, scrolledOn, 'next')).toEqual({
+      kind: 'stop',
+      index: 1,
+    })
+  })
+
+  test('a response that scrolled off the top is the previous one', () => {
+    const below = view({ b: gone(shown(20, 33, 34)) })
+
+    expect(targetOf(STOPS, below, 'previous')).toEqual({
+      kind: 'stop',
+      index: 1,
+    })
+    expect(targetOf(STOPS, below, 'next')).toEqual({ kind: 'stop', index: 2 })
+  })
+
+  test('a response that scrolled off the bottom is the next one', () => {
+    const above = view({ c: gone(shown(0, 4, 34)) })
+
+    expect(targetOf(STOPS, above, 'previous')).toEqual({
+      kind: 'stop',
+      index: 1,
+    })
+    expect(targetOf(STOPS, above, 'next')).toEqual({ kind: 'stop', index: 2 })
+  })
+
+  test('an old report loses to the newest scroll', () => {
+    const moved = view({
+      a: shown(0, 33, 34, NOW - 60_000),
+      d: shown(8, 33, 34),
+    })
+
+    expect(targetOf(STOPS, moved, 'previous')).toEqual({
+      kind: 'stop',
+      index: 3,
+    })
+  })
+
+  test('before the first response there is no previous one', () => {
+    const atFirst = view(
+      { a: sightingAtTop(undefined, NOW) },
+      { jumped: { id: 'a', at: NOW } },
+    )
+
+    expect(targetOf(STOPS, atFirst, 'previous')).toEqual({ kind: 'none' })
+  })
+
+  test('after the last response, next is the bottom', () => {
+    const atLast = view(
+      { d: sightingAtTop(undefined, NOW) },
+      { jumped: { id: 'd', at: NOW } },
+    )
+
+    expect(targetOf(STOPS, atLast, 'next')).toEqual({ kind: 'bottom' })
+  })
+
+  test('a conversation with no response has nowhere to go', () => {
+    expect(targetOf([], view({}), 'previous')).toEqual({ kind: 'none' })
+    expect(targetOf([], view({}), 'next')).toEqual({ kind: 'bottom' })
+  })
+
+  test('with nothing known, previous is the newest response', () => {
+    expect(targetOf(STOPS, view({}), 'previous')).toEqual({
+      kind: 'stop',
+      index: 3,
+    })
+  })
+})
