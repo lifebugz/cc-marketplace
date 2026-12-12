@@ -88,6 +88,15 @@
       "category": "productivity"
     },
     {
+      "name": "jump",
+      "source": "./plugins/jump",
+      "description": "Option+Up and Option+Down move the chat to Claude's previous or next response, and /jump lists every response to pick from. Adds nothing to what Claude reads.",
+      "author": {
+        "name": "lifebugz"
+      },
+      "category": "productivity"
+    },
+    {
       "name": "terraform-lsp",
       "source": "./plugins/terraform-lsp",
       "category": "development"

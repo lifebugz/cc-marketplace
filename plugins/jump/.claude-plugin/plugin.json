@@ -1,0 +1,17 @@
+{
+  "name": "jump",
+  "version": "0.1.0",
+  "description": "Option+Up and Option+Down move the chat to Claude's previous or next response, and /jump lists every response to pick from. Adds nothing to what Claude reads.",
+  "author": {
+    "name": "lifebugz"
+  },
+  "userConfig": {
+    "stopAt": {
+      "type": "string",
+      "title": "Stop at",
+      "description": "final: the last text of each turn. every: each text block, also the short ones between tool calls.",
+      "default": "final",
+      "options": ["final", "every"]
+    }
+  }
+}
