@@ -65,7 +65,7 @@ declare module 'claude-code' {
       intent?: "document" | "slides" | "design" | "other"
       /** quickstart only: false when a design system's link is already in hand (it is then read with its own call) or one was declined. Omitted or true, the result lists the design systems (not for a document) and, for slides or a design, attaches the default one's README. */
       design_systems?: boolean
-      /** publish: the fallback title for an HTML page whose file has no <title>. It is a name, not a summary, and Claude keeps it the same across redeploys. On a `type_url` create, it is the new Artifact's name: what the person called it, or a short descriptive name. If it is left out, the Artifact is named after the type. */
+      /** publish: the fallback title for an HTML page whose file has no <title>. It is a name, not a summary, and Claude keeps it the same across redeploys. On a `type_url` create, it is the new Artifact's name: what the person called it, or a short descriptive name in sentence case (formal titles like Certificate of Achievement keep their capitals). If it is left out, the Artifact is named after the type. */
       title?: string
       /** publish: one sentence for the subtitle on the gallery card. */
       description?: string
@@ -317,7 +317,7 @@ declare module 'claude-code' {
       }>
     }
     ExitWorktree: {
-      /** "keep" leaves the worktree and branch on disk; "remove" deletes the worktree and, unless a hook made it or git refuses, its branch. */
+      /** "keep" leaves the worktree and branch on disk; "remove" deletes the worktree and, unless a hook made it or git refuses, its branch; the result says if the branch could not be deleted. */
       action: "keep" | "remove"
       /** Required true when action is "remove" and the worktree has uncommitted files or unmerged commits. The tool will refuse and list them otherwise. It also removes the worktree under any task still running there, so set it only after the user has confirmed. */
       discard_changes?: boolean
@@ -373,6 +373,20 @@ declare module 'claude-code' {
       title: string
       /** Optional one-line summary of what this chapter covers. Shown on hover in the table of contents. */
       summary?: string
+    }
+    McpEvents: {
+      /** MCP server name, exactly as a listing gives it. Required to subscribe; narrows a listing to one server. */
+      server?: string
+      /** Event type to subscribe to, as a listing names it. Omit to list. */
+      event?: string
+      /** Subscription arguments, matching the event type's inputSchema. */
+      arguments?: {}
+      /** Required to subscribe. One short line for the person, shown in the approval dialog and beside the subscription. Cut at 100 characters. */
+      description?: string
+      /** Omit it: events are pushed where the event type offers that, and polled for otherwise. Only for subscribing again after a notice that one of the two failed. */
+      delivery?: "push" | "poll"
+      /** End the subscription after this deadline. Pass it when what you wait for should come soon. Where the session sets a deadline of its own, a longer one is capped to that. */
+      timeout_ms?: number
     }
     McpTaskCheck: {
       /** The id of the background task, the same as for TaskStop. */
@@ -567,13 +581,9 @@ declare module 'claude-code' {
       /** Set to true to read a text file, or a line range of one, that is over the usual size limits, up to what still fits in your context. Only use this when you genuinely need all of it or the user asked for the whole file; otherwise read it in parts with offset and limit, or search it. */
       allow_large?: boolean
     }
-    ReadCloudSession: {
-      /** The cloud session's id alone (session_… or cse_…), or its name to look the id up */
-      session_id: string
-      /** The value a result gave for reading older messages */
-      before?: string
-      /** Show only messages that hold this text, in any letter case */
-      find?: string
+    read_app_message: {
+      /** The id of the widget that sent the messages; omit it to read every unread message. */
+      widget_id?: string
     }
     ReadMcpResourceDirTool: {
       /** The MCP server name */
@@ -1802,6 +1812,11 @@ declare module 'claude-code' {
         can_publish?: boolean
         owned?: boolean
         audience?: "owner" | "users" | "org" | "public" | "agent_scoped" | "unknown"
+        audience_group?: {
+          name: string
+          level: "view" | "commenter" | "interact" | "edit"
+          agents?: string
+        }
         cowritten?: true
         outside_writer?: true
         public_read?: true
@@ -2697,6 +2712,11 @@ declare module 'claude-code' {
         can_publish?: boolean
         owned?: boolean
         audience?: "owner" | "users" | "org" | "public" | "agent_scoped" | "unknown"
+        audience_group?: {
+          name: string
+          level: "view" | "commenter" | "interact" | "edit"
+          agents?: string
+        }
         cowritten?: true
         outside_writer?: true
         public_read?: true
@@ -3592,6 +3612,11 @@ declare module 'claude-code' {
         can_publish?: boolean
         owned?: boolean
         audience?: "owner" | "users" | "org" | "public" | "agent_scoped" | "unknown"
+        audience_group?: {
+          name: string
+          level: "view" | "commenter" | "interact" | "edit"
+          agents?: string
+        }
         cowritten?: true
         outside_writer?: true
         public_read?: true
@@ -4487,6 +4512,11 @@ declare module 'claude-code' {
         can_publish?: boolean
         owned?: boolean
         audience?: "owner" | "users" | "org" | "public" | "agent_scoped" | "unknown"
+        audience_group?: {
+          name: string
+          level: "view" | "commenter" | "interact" | "edit"
+          agents?: string
+        }
         cowritten?: true
         outside_writer?: true
         public_read?: true
@@ -4704,10 +4734,14 @@ declare module 'claude-code' {
       backgroundedToDeliverMessage?: boolean
       /** @internal True if nobody asked for that move */
       backgroundedForAgentReport?: true
+      /** @internal True if the command only sleeps and reads, and was moved because the last background job ended */
+      backgroundedAfterJob?: true
       /** Set when the command hit its timeout and was auto-backgrounded; the timeout value in ms */
       timedOutAfterMs?: number
       /** @internal The time limit in ms of a command started in the background, set only when it is shorter than the requested timeout */
       backgroundTimeoutCutToMs?: number
+      /** @internal Set when the command was moved at the foreground maximum, before its requested timeout: its background time limit in ms, which applies only where the session has background time limits */
+      backgroundLimitMs?: number
       /** @internal True if the async subagent foreground cap shortened the command's timeout */
       subagentCapApplied?: true
       /** Model-facing note that the session cwd was not changed by a backgrounded command containing a directory-change builtin (cd/pushd/popd/chdir) */
@@ -5159,6 +5193,34 @@ declare module 'claude-code' {
       fileCount?: number
     }
     MarkChapter: {}
+    McpEvents: {
+      /** The listing, when no event was named */
+      events?: Array<{
+        /** Server that offers this event type */
+        server: string
+        /** Event type name */
+        name: string
+        description?: string
+        /** JSON Schema of the subscription arguments */
+        inputSchema?: {}
+        /** JSON Schema of an event's data */
+        payloadSchema?: {}
+      }>
+      /** Servers whose events could not be listed this time */
+      unanswered?: string[]
+      /** Servers a listing of all leaves out: a permission rule names them */
+      notAsked?: string[]
+      subscription?: {
+        /** ID of the background subscription task. */
+        taskId: string
+        /** Deadline in milliseconds. None: it has no deadline. */
+        timeoutMs?: number
+        /** Whether it resumes an earlier subscription. */
+        resumed: boolean
+        /** How the events come. None in a result from before there was push: by poll. */
+        delivery?: "push" | "poll"
+      }
+    }
     McpTaskCheck: {
       /** What came of the call */
       message: string
@@ -5224,6 +5286,8 @@ declare module 'claude-code' {
       persistent?: boolean
       /** True when the command ran in the sandbox only because its permission check relied on the sandbox; the settings would otherwise have exempted it. */
       keptInSandboxByCheck?: boolean
+      /** True when the monitor is stopped at its caller's final response (a synchronous subagent's), so no event can follow that. */
+      endsWithFinalResponse?: true
     }
     NotebookEdit: {
       /** The new source code that was written to the cell */
@@ -5418,6 +5482,8 @@ declare module 'claude-code' {
         totalLines: number
         /** True when a whole-file read was auto-paginated because it exceeded the token cap (the content is a partial first page). A programmatic signal for internal consumers; survives output reconstruction (unlike the render-time banner). */
         truncatedByTokenCap?: boolean
+        /** Set when Edit and Write would refuse the file: it starts with the UTF-16 big-endian byte-order mark (utf16be) or the UTF-32 little-endian one (utf32le), is not valid UTF-8 (not_utf8), has NUL bytes in its first 8 KB (nul), or starts with the UTF-16LE byte-order mark with an odd number of bytes (utf16le_odd_length). Never set for files of 10 MB or more, which Read does not check. */
+        notText?: "utf16be" | "utf32le" | "not_utf8" | "nul" | "utf16le_odd_length"
       }
       /** Set when this Read completed a saved Artifact source file: the Artifact and the version of it that now counts as viewed. */
       artifactRead?: {
@@ -5452,6 +5518,11 @@ declare module 'claude-code' {
         filePath: string
         /** Array of notebook cells */
         cells: unknown[]
+        /** Set where cells holds only some of the notebook. firstCell counts from 1. */
+        part?: {
+          firstCell: number
+          totalCells: number
+        }
       }
     } | {
       type: "pdf"
@@ -5487,15 +5558,16 @@ declare module 'claude-code' {
         mediaType: "image/jpeg" | "image/png" | "image/gif" | "image/webp"
         /** Why the page could not be processed as an image; set only when base64 is empty */
         error?: string
-        /** @internal The page's text layer. Set only when the call named no page range */
+        /** @internal The page's text layer. Set only when the call named no page range and the PDF was too large to read whole */
         text?: string
       }>
-      /** @internal Each page's text layer, in page order, '' for a page with none. Set only when the call named no page range and the PDF was too long to read whole; `pages` then holds at most the image of page 1 */
-      pageTexts?: string[]
     }
-    ReadCloudSession: {
-      ok: boolean
-      text: string
+    read_app_message: {
+      /** The messages, oldest first, as the session service wrote them. */
+      messages: {}[]
+      unread_left: number
+      /** Their ids in the queue, for a rewind. Claude is not shown them. */
+      notification_ids: string[]
     }
     ReadMcpResourceDirTool: {
       /** Direct children of the directory resource. Subdirectories appear with mimeType "inode/directory". */
@@ -5899,6 +5971,7 @@ declare module 'claude-code' {
     }
     ToolSearch: {
       matches: string[]
+      being_defined?: string[]
       query: string
       total_deferred_tools: number
       pending_mcp_servers?: string[]
@@ -5939,6 +6012,8 @@ declare module 'claude-code' {
       citable?: true
       /** @internal The result holds the page's text. Only the tool_result sent to the model keeps it. */
       pageText?: true
+      /** @internal Where `code` is 0: the 4xx status that the site answered, if it is known. The model does not see this field. */
+      siteStatus?: number
       artifactRead?: {
         slug: string
         ver?: string
