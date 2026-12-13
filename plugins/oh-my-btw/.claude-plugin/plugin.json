@@ -1,0 +1,42 @@
+{
+  "name": "oh-my-btw",
+  "version": "0.1.0",
+  "description": "/oh-my-btw opens a side chat about the text you selected, or Claude's last answer: many turns, tools you switch on and off, the whole conversation or a fresh start. In the terminal it adds nothing to what Claude reads.",
+  "author": {
+    "name": "lifebugz"
+  },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "mode": {
+      "type": "string",
+      "title": "Side chat knows",
+      "description": "whole conversation: the side chat reads the main chat too. from scratch: only the quoted text and your messages.",
+      "default": "whole conversation",
+      "options": ["whole conversation", "from scratch"]
+    },
+    "files": {
+      "type": "boolean",
+      "title": "Files tools on",
+      "description": "A new side chat may read files (Read, LSP, and Grep and Glob where Claude Code has them).",
+      "default": true
+    },
+    "web": {
+      "type": "boolean",
+      "title": "Web tools on",
+      "description": "A new side chat may search the web and fetch pages (WebSearch, WebFetch).",
+      "default": true
+    },
+    "shell": {
+      "type": "boolean",
+      "title": "Shell tools on",
+      "description": "A new side chat may run commands (Bash, PowerShell). Each command still meets your permission rules.",
+      "default": true
+    },
+    "edit": {
+      "type": "boolean",
+      "title": "Edit tools on",
+      "description": "A new side chat may change files (Edit, Write, NotebookEdit).",
+      "default": false
+    }
+  }
+}
