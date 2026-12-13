@@ -97,6 +97,15 @@
       "category": "productivity"
     },
     {
+      "name": "oh-my-btw",
+      "source": "./plugins/oh-my-btw",
+      "description": "/oh-my-btw opens a side chat about the text you selected, or Claude's last answer: many turns, tools you switch on and off, the whole conversation or a fresh start. In the terminal it adds nothing to what Claude reads.",
+      "author": {
+        "name": "lifebugz"
+      },
+      "category": "productivity"
+    },
+    {
       "name": "terraform-lsp",
       "source": "./plugins/terraform-lsp",
       "category": "development"
