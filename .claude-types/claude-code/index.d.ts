@@ -1,4 +1,4 @@
-// Written by Claude Code 2.1.346.
+// Written by Claude Code 2.1.347.
 // Claude Code function hooks: the plugin API's TypeScript declarations.
 //
 // The engine writes this file each time it loads a mod from a folder the
@@ -1462,7 +1462,7 @@ declare module 'claude-code' {
        * put nothing beside it, and keep the rest shorter than the pane. The wheel, the scroll keys and `$.ui.scroll`
        * move what it holds, and `ui.scroll` counts its rows alone. While it holds
        * more than shows, a row under it counts the rest, and a scrollbar shows on
-       * hover in its right padding, if it has any. One to a tree.
+       * hover in its right padding, if it has any (3 is best). One to a tree.
        * Terminal only for now: other surfaces scroll the whole tree.
        *
        * Each Box around it ignores `height`, `minHeight`, `position`, `flexWrap` and
@@ -3809,6 +3809,8 @@ declare module 'claude-code' {
            *   as it stands: this call never dials, switches or drops one no hook
            *   holds. A key not yet in the session, when another server is listed
            *   under the same name, answers `failed`.
+           *   A key whose server waits on sign-in answers with the claude.ai
+           *   connector at the same URL, if that is the only one and is connected.
            *   Under `allowManagedHooksOnly` a `user`-tier plugin loads no hooks: its
            *   gate is absent, yet its server connects. Ship it as managed.
            * @param server the server's key in this plugin's manifest, or its name
@@ -11141,9 +11143,10 @@ declare module 'claude-code' {
        * command, prompt or press there), has not left it there (Escape or back),
        * and nothing is asking them. Leaving and asks return it to its ordinary
        * seat, which no hook can prevent, and only the person re-enters: an ask
-       * made before they left seats nothing full again. One row naming the plugin
-       * stays the surface's. A full pane takes the keys where there is a keyboard;
-       * a surface that does not seat it is asked for none.
+       * made before they left seats nothing full again. One row stays the
+       * surface's, and names the pane's opener unless that is built in. A full
+       * pane takes the keys where there is a keyboard; a surface that does not
+       * seat it is asked for none.
        *
        * The terminal seats it under the rules of `focus`. Escape, Ctrl+C, a chord
        * the person has bound (ctrl+x tab, ctrl+t) or any dialog that shows leaves;
@@ -21412,7 +21415,8 @@ declare module 'claude-code' {
        */
       isConcurrencySafe?: true;
       /**
-       * On an added entry: a call does what cannot be undone.
+       * On an added entry: a call does what cannot be undone, so
+       * Claude's call asks unless a rule or the mode allows it.
        */
       isDestructive?: true;
       /**
