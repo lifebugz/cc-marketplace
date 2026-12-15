@@ -1,0 +1,17 @@
+{
+  "name": "smartzone",
+  "version": "0.1.0",
+  "description": "When the context passes the smart zone (150k tokens by default), runs /handoff, then /clear, and sends the handoff document as the first message of the fresh session. All in the same Claude Code, between turns.",
+  "author": {
+    "name": "lifebugz"
+  },
+  "userConfig": {
+    "tokenLimit": {
+      "type": "number",
+      "title": "Smart zone limit (tokens)",
+      "description": "Once a turn ends with the context at or past this many input tokens, smartzone hands the work off to a fresh session.",
+      "default": 150000,
+      "min": 10000
+    }
+  }
+}
