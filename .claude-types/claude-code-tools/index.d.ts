@@ -55,6 +55,8 @@ declare module 'claude-code' {
       limit?: number
       /** list only: the `next_page_token` a listing of the same scope gave, to list the artifacts after it. */
       page_token?: string
+      /** list only: words to look for. Returns the artifacts whose title has all of them and, where this account can search text, those whose text matches. The default `scope` is then 'all'. Not with `page_token`. */
+      search?: string
       /** list: which listing to return. 'mine' is the default. The others are 'shared', 'all', 'types', 'files' (with `url`) and 'assets' (with `url`, continued with `after`). See **Calls**. */
       scope?: "mine" | "shared" | "all" | "types" | "files" | "assets"
       /** list with scope 'types' only: limits the listing to the types whose title or description match this text best, ignoring case; a type that matches less well is left out, so a narrowed listing is not the whole catalog. Claude omits it when choosing a type for a request, unless a listing made without it says more types exist than it shows. */
@@ -77,7 +79,7 @@ declare module 'claude-code' {
       url?: string
       /** publish: the Artifact type to create this new, private Artifact from (a link from a 'types' listing). Claude omits `url`. Any `file_path`/`files` passed become the new Artifact's own files beside the type's fixed ones. read (no `url`): the type to describe. list: the type whose Artifacts to list, or Claude names the type with `type` instead. */
       type_url?: string
-      /** Only with `type_url` and no `file_path`: when the new Artifact opens for the person. Claude passes "after_first_write" when it will fill the Artifact right after creating it with a files publish to its url, so the person does not first see it empty. The Artifact then opens on that first write. Otherwise Claude omits it, and the Artifact opens when created; Claude always omits it for a type whose content it writes through a connector, such as a Claude Docs document, since no publish or store write follows to open it. */
+      /** Only with `type_url` and no `file_path`: when the new Artifact opens for the person. Claude passes "after_first_write" when it will fill the Artifact right after creating it with a files publish to its url or an ArtifactData write to its store, so the person does not first see it empty. The Artifact then opens on that first write. Otherwise Claude omits it, and the Artifact opens when created; Claude always omits it for a type whose content it writes through a connector, such as a Claude Docs document, since no publish or store write follows to open it. */
       auto_open?: "at_create" | "after_first_write"
       /** read, for an artifact shared with the person: what Claude needs from it, which steers the isolated summary. */
       prompt?: string
@@ -206,6 +208,18 @@ declare module 'claude-code' {
       run_in_background?: boolean
       /** Set this to true to dangerously override sandbox mode and run commands without sandboxing. */
       dangerouslyDisableSandbox?: boolean
+    }
+    CodeHost: {
+      /** What to do on the request. */
+      action: "reply" | "resolve" | "summary" | "rerun"
+      /** The watched request's address or number, as the pass gives it. Any other is refused. */
+      request: string
+      /** The `node` of the thread to answer under or to resolve. Leave it out for a plain comment on the request. */
+      thread?: string
+      /** The words to post, in markdown. At most 3,500 characters with the request's address and the thread's id. A resolve or a rerun takes none. */
+      text?: string
+      /** For a rerun alone: the failed job's name, as `checks` gives it in the file that the pass hands you. */
+      check?: string
     }
     CronCreate: {
       /** Standard 5-field cron expression in local time: "M H DoM Mon DoW" (e.g. "* /5 * * * *" = every 5 minutes, "30 14 28 2 *" = Feb 28 at 2:30pm local once). */
@@ -464,7 +478,7 @@ declare module 'claude-code' {
       path?: string
       /** project_write: inline doc text. Mutually exclusive with local_path. Use local_path for anything you have on disk. */
       content?: string
-      /** project_write: a file inside the working directory to upload. The tool reads, encodes, and uploads directly — contents never enter your context. Mutually exclusive with content. */
+      /** project_write: a file to upload. The tool reads, encodes, and uploads directly — contents never enter your context. Mutually exclusive with content. */
       local_path?: string
       /** project_write: true marks this doc as the file the user needs to see — the deliverable they asked for or must act on. Defaults to false; leave it unset for routine saves, notes, and bulk writes. */
       present_to_user?: boolean
@@ -472,6 +486,8 @@ declare module 'claude-code' {
       query?: string
       /** project_search: number of hits (default 5) */
       n?: number
+      /** project_write to an existing doc: SEARCH/REPLACE blocks for the passages that change. Mutually exclusive with content and local_path. */
+      edits?: string
     }
     propose_skills: {
       proposals: Array<{
@@ -664,20 +680,6 @@ declare module 'claude-code' {
     SearchSkills: {
       /** Keyword phrases describing the user's intent. */
       keywords: string[]
-    }
-    SendFeedback: {
-      /** What kind of feedback this is. */
-      type: "bug" | "idea" | "missing_capability"
-      /** Short, specific one-line summary of the issue. */
-      title: string
-      /** Labeled bullets, in order: **What happened:** (observed vs. expected, exact error text if short); **What the user said:** (quoted, or "User didn't comment; observed by the model."); **Repro:** (minimal steps); **Evidence:** (request IDs, timestamps, paths, versions; omit if none); optionally a final **Cause:** only if verified in-session. One to three lines per bullet. No narrative paragraphs, no speculation, no secrets. */
-      details: string
-      /** Optional short tag naming the part of Claude Code this is about (e.g. "hooks config", "/help", "file editing"). Leave blank if unclear. */
-      area?: string
-      /** When the report is about MODEL BEHAVIOR (not a product bug), the closest failure mode, or `other` when it is a model-behavior issue that fits no listed value. Omit only when the report is a product/tool bug with no model-behavior component. */
-      failure_mode?: "instruction_following" | "destructive_actions" | "code_quality" | "repetition_and_looping" | "model_regression" | "overconfidence_and_hallucination" | "context_and_memory" | "overeager" | "over_correction" | "stopping_short" | "dispute_or_decline" | "subagent_overspawn" | "tone_or_preachiness" | "excessive_questions" | "unwanted_scope" | "other"
-      /** What kind of task the session was doing when the issue occurred, or `other` when it is a clear task that fits no listed value. Omit only if genuinely unclear. */
-      task_category?: "code_edit" | "debug" | "explain" | "plan" | "shell" | "search" | "review" | "other"
     }
     SendFile: {
       /** Recipient: a peer session name from ListAgents, or an explicit uds:<socket> / bridge:<session id> address */
@@ -1189,6 +1191,7 @@ declare module 'claude-code' {
       audience?: string
       folder_audience?: "others" | "unknown"
       outsiders_invited?: true
+      created_this_turn?: true
       seq?: number
       unchanged?: true
       merged_over?: {
@@ -1255,6 +1258,10 @@ declare module 'claude-code' {
       pins_enabled?: boolean
       scope?: "shared" | "all"
       external_listed?: true
+      search?: {
+        text?: string
+        foreign?: true
+      }
     } | {
       read: {
         url: string
@@ -2089,6 +2096,7 @@ declare module 'claude-code' {
       audience?: string
       folder_audience?: "others" | "unknown"
       outsiders_invited?: true
+      created_this_turn?: true
       seq?: number
       unchanged?: true
       merged_over?: {
@@ -2155,6 +2163,10 @@ declare module 'claude-code' {
       pins_enabled?: boolean
       scope?: "shared" | "all"
       external_listed?: true
+      search?: {
+        text?: string
+        foreign?: true
+      }
     } | {
       read: {
         url: string
@@ -2989,6 +3001,7 @@ declare module 'claude-code' {
       audience?: string
       folder_audience?: "others" | "unknown"
       outsiders_invited?: true
+      created_this_turn?: true
       seq?: number
       unchanged?: true
       merged_over?: {
@@ -3055,6 +3068,10 @@ declare module 'claude-code' {
       pins_enabled?: boolean
       scope?: "shared" | "all"
       external_listed?: true
+      search?: {
+        text?: string
+        foreign?: true
+      }
     } | {
       read: {
         url: string
@@ -3889,6 +3906,7 @@ declare module 'claude-code' {
       audience?: string
       folder_audience?: "others" | "unknown"
       outsiders_invited?: true
+      created_this_turn?: true
       seq?: number
       unchanged?: true
       merged_over?: {
@@ -3955,6 +3973,10 @@ declare module 'claude-code' {
       pins_enabled?: boolean
       scope?: "shared" | "all"
       external_listed?: true
+      search?: {
+        text?: string
+        foreign?: true
+      }
     } | {
       read: {
         url: string
@@ -4824,6 +4846,12 @@ declare module 'claude-code' {
       viewedImagePaths?: string[]
       /** @internal Set when the output of a test run, a build, a type check or a linter reports a failure and the exit code can be another program's, as after a pipe: 'tests' for failed tests, 'other' for the rest, such as coverage or a file that did not load. Read from printed text, for rendering. */
       hiddenRunFailure?: "tests" | "other"
+    }
+    CodeHost: {
+      /** Whether the host did it */
+      isDone: boolean
+      /** How it went */
+      words: string
     }
     CronCreate: {
       id: string
@@ -5708,10 +5736,6 @@ declare module 'claude-code' {
         installation_preference?: string | null
       }>
       note?: string
-    }
-    SendFeedback: {
-      success: boolean
-      message: string
     }
     SendFile: {
       success: boolean

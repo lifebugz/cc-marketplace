@@ -114,6 +114,15 @@
       "name": "gcp-cost",
       "source": "./plugins/gcp-cost",
       "category": "development"
+    },
+    {
+      "name": "smartzone",
+      "source": "./plugins/smartzone",
+      "description": "When the context passes the smart zone (150k tokens by default), runs /handoff, then /clear, and sends the handoff document as the first message of the fresh session.",
+      "author": {
+        "name": "lifebugz"
+      },
+      "category": "productivity"
     }
   ]
 }
