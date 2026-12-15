@@ -5,8 +5,8 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 const LIMIT = 150_000
 const NOW = Date.UTC(2026, 11, 15, 9)
 const TMPDIR = '/var/folders/xy/T/'
-const PATH_SHAPE =
-  /^\/var\/folders\/xy\/T\/smartzone-handoff-2026-12-15T09-00-00-000Z-[0-9a-f-]{36}\.md$/
+const FOLDER = '/var/folders/xy/T/smartzone.Ab3dEf9h'
+const PATH = `${FOLDER}/handoff-2026-12-15T09-00-00-000Z.md`
 const HANDOFF_TEXT = '# Handoff\n\nThe login page times out. Fix it next.'
 const SESSION = 'session-1'
 const REFUSED = { deny: 'refused in this test' }
@@ -17,12 +17,14 @@ interface Stage {
   readonly fileText?: string
   readonly tmpdir?: string
   readonly isLink?: boolean
+  readonly mktempFails?: boolean
 }
 
 interface Seen {
   readonly commands: string[]
   readonly handoffArgs: string[]
   readonly paths: string[]
+  readonly mktemps: (readonly string[])[]
   readonly prompts: string[]
   readonly asUser: (true | undefined)[]
   readonly toasts: string[]
@@ -34,6 +36,7 @@ function engine(on: On, stage: Stage = {}): Seen {
     commands: [],
     handoffArgs: [],
     paths: [],
+    mktemps: [],
     prompts: [],
     asUser: [],
     toasts: [],
@@ -50,6 +53,18 @@ function engine(on: On, stage: Stage = {}): Seen {
   on('env.get', (_$, e) => ({
     value: e.name === 'TMPDIR' ? (stage.tmpdir ?? TMPDIR) : undefined,
   }))
+  on('process.run', (_$, e) => {
+    seen.mktemps.push(e.argv)
+    return {
+      value: {
+        exitCode: stage.mktempFails === true ? 1 : 0,
+        stdout: stage.mktempFails === true ? '' : `${FOLDER}\n`,
+        stderr: stage.mktempFails === true ? 'mktemp: Permission denied' : '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
   on('command.list', () => ({
     value:
       stage.hasHandoff === false
@@ -157,15 +172,17 @@ describe('past the limit', () => {
     )
   })
 
-  test('tells /handoff its purpose and the file to write in $TMPDIR', async ($, on) => {
+  test('tells /handoff its purpose and a file in a private folder in $TMPDIR', async ($, on) => {
     const seen = engine(on)
 
     await endTurnAndWait($, seen.clock)
 
-    expect(seen.handoffArgs).toEqual([
-      `Continue this same work in a fresh session after /clear. Save the document to exactly this path: ${seen.paths[0] ?? ''}`,
+    expect(seen.mktemps).toEqual([
+      ['mktemp', '-d', '/var/folders/xy/T/smartzone.XXXXXXXX'],
     ])
-    expect(seen.paths[0]).toMatch(PATH_SHAPE)
+    expect(seen.handoffArgs).toEqual([
+      `Continue this same work in a fresh session after /clear. Save the document to exactly this path: ${PATH}`,
+    ])
   })
 
   test('writes to /tmp when TMPDIR is unset', async ($, on) => {
@@ -173,7 +190,7 @@ describe('past the limit', () => {
 
     await endTurnAndWait($, seen.clock)
 
-    expect(seen.paths[0]).toStartWith('/tmp/smartzone-handoff-')
+    expect(seen.mktemps).toEqual([['mktemp', '-d', '/tmp/smartzone.XXXXXXXX']])
   })
 
   test('runs again once the fresh session passes the limit too', async ($, on) => {
@@ -185,7 +202,7 @@ describe('past the limit', () => {
     await crossAndHandOff($, seen.clock)
 
     expect(seen.commands).toEqual(['handoff', 'clear', 'handoff', 'clear'])
-    expect(new Set(seen.paths).size).toBe(2)
+    expect(seen.mktemps).toHaveLength(2)
   })
 
   test(
@@ -239,6 +256,17 @@ describe('does nothing', () => {
 })
 
 describe('stops before /clear', () => {
+  test('when no private folder can be made', async ($, on) => {
+    const seen = engine(on, { mktempFails: true })
+
+    await endTurnAndWait($, seen.clock)
+
+    expect(seen.commands).toEqual([])
+    expect(seen.toasts).toEqual([
+      'smartzone stopped: could not make a private folder for the handoff (mktemp: Permission denied).',
+    ])
+  })
+
   test('when there is no /handoff command', async ($, on) => {
     const seen = engine(on, { hasHandoff: false })
 

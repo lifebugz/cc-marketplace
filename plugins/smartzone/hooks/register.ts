@@ -33,13 +33,28 @@ function handoffArgsOf(path: string): string {
   return `${HANDOFF_PURPOSE} Save the document to exactly this path: ${path}`
 }
 
-async function handoffPathOf($: EngineInterface): Promise<string> {
+async function privateFolderOf($: EngineInterface): Promise<string> {
   const tmpdir = await $.env.get('TMPDIR')
-  const folder = tmpdir === undefined || tmpdir === '' ? '/tmp' : tmpdir
+  const parent = (
+    tmpdir === undefined || tmpdir === '' ? '/tmp' : tmpdir
+  ).replace(/\/+$/, '')
+  const made = await $.process.run([
+    'mktemp',
+    '-d',
+    `${parent}/smartzone.XXXXXXXX`,
+  ])
+  if (made.exitCode !== 0) {
+    throw new Error(made.stderr.trim())
+  }
+  return made.stdout.trim()
+}
+
+async function handoffPathOf($: EngineInterface): Promise<string> {
+  const folder = await privateFolderOf($)
   const stamp = new Date(await $.clock.now())
     .toISOString()
     .replace(/[:.]/g, '-')
-  return `${folder.replace(/\/+$/, '')}/smartzone-handoff-${stamp}-${crypto.randomUUID()}.md`
+  return `${folder}/handoff-${stamp}.md`
 }
 
 function firstPromptOf(path: string, content: string): string {
@@ -56,7 +71,16 @@ async function startHandoff(
     stop($, `no /${HANDOFF_COMMAND} command in this session.`)
     return
   }
-  const path = await handoffPathOf($)
+  let path: string
+  try {
+    path = await handoffPathOf($)
+  } catch (error) {
+    stop(
+      $,
+      `could not make a private folder for the handoff (${reasonOf(error)}).`,
+    )
+    return
+  }
   phase = { kind: 'handoff', path }
   $.ui.toast(
     `Context at ${tokens.toLocaleString('en-US')} tokens, past ${limit.toLocaleString('en-US')}: running /${HANDOFF_COMMAND}, then /clear.`,

@@ -8,10 +8,9 @@ handoff document.
 smartzone does the three steps for you, in the same Claude Code, between turns:
 
 1. A turn of the main conversation ends with the context at or past the limit.
-2. smartzone runs `/handoff` and tells it to save the document to
-   `$TMPDIR/smartzone-handoff-<time>-<random id>.md`
-   (`/tmp` when `TMPDIR` is unset). The random id means no one else can create
-   that file first.
+2. smartzone makes a private folder with `mktemp -d` in `$TMPDIR` (`/tmp`
+   when `TMPDIR` is unset), so only you can open it. It runs `/handoff` and
+   tells it to save the document there, as `handoff-<time>.md`.
 3. When that turn ends, smartzone reads the file, then runs `/clear`.
 4. The fresh session's first message is the document, led by
    `Handoff from the previous session (saved at <path>):`.
@@ -53,17 +52,18 @@ last reply.
 smartzone never runs `/clear` without the document in hand. It stops, with a
 toast that starts `smartzone stopped:`, when:
 
-| What happened                                | The toast says                                    |
-| :------------------------------------------- | :------------------------------------------------ |
-| No `/handoff` command                        | `no /handoff command in this session.`            |
-| `/handoff` could not start                   | `/handoff did not run (<reason>).`                |
-| The `/handoff` turn was stopped or failed    | `/handoff did not finish.`                        |
-| No file at the path, or it could not be read | `/handoff left no readable file at <path>`        |
-| The file is empty                            | `<path> is empty.`                                |
-| The path is a symbolic link or not a file    | `<path> is not a plain file, so it was not read.` |
-| `/clear` could not start                     | `/clear did not run (<reason>).`                  |
+| What happened                                | The toast says                                                |
+| :------------------------------------------- | :------------------------------------------------------------ |
+| No `/handoff` command                        | `no /handoff command in this session.`                        |
+| No private folder could be made              | `could not make a private folder for the handoff (<reason>).` |
+| `/handoff` could not start                   | `/handoff did not run (<reason>).`                            |
+| The `/handoff` turn was stopped or failed    | `/handoff did not finish.`                                    |
+| No file at the path, or it could not be read | `/handoff left no readable file at <path>`                    |
+| The file is empty                            | `<path> is empty.`                                            |
+| The path is a symbolic link or not a file    | `<path> is not a plain file, so it was not read.`             |
+| `/clear` could not start                     | `/clear did not run (<reason>).`                              |
 
 ## What it costs
 
 One `/handoff` turn each time the limit is passed. The handoff file stays in
-`$TMPDIR`.
+its private folder in `$TMPDIR`.
