@@ -37,7 +37,7 @@ export interface Chat {
   readonly setup?: Setup
   readonly servers: readonly string[]
   readonly serversOn: readonly string[]
-  readonly isServerListOpen: boolean
+  readonly isToolsOpen: boolean
   readonly quote: string
   readonly toldQuote: string
   readonly toldTools: string

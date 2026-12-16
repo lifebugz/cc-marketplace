@@ -1,6 +1,6 @@
 import type { BuiltinToolInputs } from 'claude-code'
 
-import type { GroupId, Groups, Mode } from '../types'
+import type { GroupId, Groups, Mode, Setup } from '../types'
 
 export interface Group {
   readonly id: GroupId
@@ -306,6 +306,22 @@ export function isOn(
     return serversOn.includes(server)
   }
   return GROUPS.some(group => groups[group.id] && group.tools.includes(tool))
+}
+
+export const MODE_LABELS: Readonly<Record<Mode, string>> = {
+  whole: 'Whole chat',
+  scratch: 'From scratch',
+}
+
+export function summaryOf(setup: Setup, serversOn: readonly string[]): string {
+  const on = [
+    ...GROUPS.filter(group => setup.groups[group.id]).map(group =>
+      group.label.toLowerCase(),
+    ),
+    ...(setup.mode === 'whole' ? serversOn : []),
+  ]
+  const tools = on.length === 0 ? 'no tools' : on.join(' ')
+  return `${MODE_LABELS[setup.mode].toLowerCase()} · ${tools}`
 }
 
 export function toolsOn(

@@ -8,6 +8,7 @@ import {
   searchAnswerOf,
   serverOf,
   serversOf,
+  summaryOf,
   toolNoteOf,
   toolsOn,
 } from '../hooks/tools'
@@ -166,5 +167,25 @@ describe('scratch tools', () => {
         ? Object.keys(properties)
         : [],
     ).toEqual(['query', 'allowed_domains', 'blocked_domains', 'mode'])
+  })
+})
+
+describe('the summary under the quote', () => {
+  test('names the mode and what is on; MCP servers count only in whole chat', () => {
+    expect(
+      summaryOf({ mode: 'whole', groups: DEFAULT_GROUPS }, ['bun-docs']),
+    ).toBe('whole chat · files web shell bun-docs')
+    expect(
+      summaryOf({ mode: 'scratch', groups: DEFAULT_GROUPS }, ['bun-docs']),
+    ).toBe('from scratch · files web shell')
+    expect(
+      summaryOf(
+        {
+          mode: 'whole',
+          groups: { files: false, web: false, shell: false, edit: false },
+        },
+        [],
+      ),
+    ).toBe('whole chat · no tools')
   })
 })
