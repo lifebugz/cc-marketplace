@@ -34,7 +34,7 @@ const LABEL_FIELDS = [
   'path',
   'pattern',
 ]
-const LABEL_LENGTH = 80
+const LABEL_LENGTH = 1000
 
 const FRAMING = [
   'This is a side chat. The user opened it beside the main conversation above to ask about one part of it.',
@@ -45,14 +45,14 @@ const FRAMING = [
 export const STEP_CAP_NOTE = `Stopped after ${String(MAX_STEPS)} steps. Ask a follow-up to go on.`
 
 export const NEEDS_A_TURN =
-  'Whole conversation works once the main chat has a finished reply. Switch to From scratch, or ask again after Claude answers.'
+  'Whole chat works once the main chat has a finished reply. Switch to From scratch, or ask again after Claude answers.'
 
 export function emptyChat(thread: number): Chat {
   return {
     thread,
     servers: [],
     serversOn: [],
-    isServerListOpen: false,
+    isToolsOpen: false,
     quote: '',
     toldQuote: '',
     toldTools: '',
@@ -65,7 +65,7 @@ export function freshChat(chat: Chat): Chat {
   return {
     ...emptyChat(chat.thread + 1),
     servers: chat.servers,
-    isServerListOpen: chat.isServerListOpen,
+    isToolsOpen: chat.isToolsOpen,
     quote: chat.quote,
   }
 }
@@ -91,12 +91,12 @@ export function aboutOf(quote: string, columns: number): string {
     .map(line => line.trim())
     .filter(line => line !== '')
   if (lines.length === 0) {
-    return 'About: nothing quoted. Ask anything.'
+    return 'Nothing quoted. Ask anything.'
   }
   const shown = lines.slice(0, 2).join(' / ')
-  const room = Math.max(8, columns - 10)
+  const room = Math.max(8, columns - 4)
   const isCut = lines.length > 2 || shown.length > room
-  return `About: "${isCut ? `${shown.slice(0, room)}…` : shown}"`
+  return `"${isCut ? `${shown.slice(0, room)}…` : shown}"`
 }
 
 function quoteBlockOf(quote: string): string {
@@ -173,6 +173,13 @@ function recordOf(
   }
   const entries: [string, unknown][] = Object.entries(value)
   return Object.fromEntries(entries)
+}
+
+export function copyRowOf(data: unknown): number | undefined {
+  const row = recordOf(data)?.['copy']
+  return typeof row === 'number' && Number.isInteger(row) && row >= 0
+    ? row
+    : undefined
 }
 
 export function toolUsesOf(content: readonly Block[]): readonly ToolUse[] {

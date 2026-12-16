@@ -4,6 +4,7 @@ import type {
   ModelCompleteRequest,
   PluginOptions,
   Register,
+  RenderSurface,
 } from 'claude-code'
 
 import type {
@@ -16,6 +17,8 @@ import type {
   Setup,
   ToolState,
 } from '../types'
+import { fittedOf, itemsOf, toolTextOf } from './layout'
+import { cellsOf } from './markdown'
 import type { ToolUse } from './thread'
 import {
   MAX_STEPS,
@@ -23,6 +26,7 @@ import {
   STEP_CAP_NOTE,
   aboutOf,
   blockQuoteOf,
+  copyRowOf,
   emptyChat,
   failureOf,
   freshChat,
@@ -43,11 +47,13 @@ import {
 } from './thread'
 import {
   GROUPS,
+  MODE_LABELS,
   TOOL_SEARCH,
   refusalOf,
   scratchToolsOf,
   searchAnswerOf,
   serversOf,
+  summaryOf,
   toolNoteOf,
   toolsOn,
 } from './tools'
@@ -69,22 +75,24 @@ const PANE_OPEN = {
   columns: 60,
 } as const
 const SCRATCH_MAX_TOKENS = 16000
-const MODE_LABELS: Readonly<Record<Mode, string>> = {
-  whole: 'Whole conversation',
-  scratch: 'From scratch',
-}
 const STATE_MARKS: Readonly<Record<ToolState, string>> = {
   runs: '…',
   done: '✓',
   failed: '✗',
-  refused: '(refused)',
-  stopped: '(stopped)',
+  refused: '·',
+  stopped: '·',
 }
+const HEADER_ROWS = 2
+const INPUT_ROWS = 1
+const FOOTER_GAP = 1
+const TOOL_SWITCH_GAP = 2
+const RULE_ROWS = 1
+const FEWEST_THREAD_ROWS = 3
 const BOX_HAS_TEXT =
   'Your prompt box has text in it. Send or clear it, then try again.'
 
 const chat = atom({ plugin: 'oh-my-btw', key: 'chat' } as const, emptyChat(0), {
-  shape: 'chat-1',
+  shape: 'chat-2',
 })
 
 let defaults: Setup = {
@@ -95,6 +103,10 @@ let hasFinishedTurn = false
 let running: AbortController | undefined
 let streamed = ''
 let draft = ''
+let wheel = 0
+let pins = 0
+let isViewBroken = false
+let isViewShown = false
 
 function defaultsOf(options: PluginOptions): Setup {
   return {
@@ -121,6 +133,9 @@ async function change(
 }
 
 async function followEnd($: EngineInterface): Promise<void> {
+  if (isViewShown) {
+    return
+  }
   try {
     const { deny } = await $.ui.scroll({ in: PANE, to: 'end' })
     if (deny !== undefined) {
@@ -394,6 +409,7 @@ async function ask($: EngineInterface, question: string): Promise<void> {
   const stop = new AbortController()
   running = stop
   draft = ''
+  pins += 1
   redraw($)
   try {
     const now = await read($, chat)
@@ -466,15 +482,52 @@ async function toggleServer($: EngineInterface, server: string): Promise<void> {
   await backToBox($)
 }
 
-async function toggleServerList($: EngineInterface): Promise<void> {
+async function toggleTools($: EngineInterface): Promise<void> {
   const now = await update($, chat, current => ({
     ...current,
-    isServerListOpen: !current.isServerListOpen,
+    isToolsOpen: !current.isToolsOpen,
   }))
-  if (now.isServerListOpen) {
+  if (now.isToolsOpen) {
     await availableTools($)
   }
   await backToBox($)
+}
+
+async function copyAnswer(
+  $: EngineInterface,
+  index: number,
+  surface: RenderSurface,
+): Promise<void> {
+  const row = (await read($, chat)).rows[index]
+  if (row?.kind !== 'answer') {
+    return
+  }
+  const copied = await $.ui.copy({ text: row.text, surface })
+  $.ui.toast(
+    copied.isCopied
+      ? 'Copied the answer.'
+      : `Could not copy the answer (${copied.reason})`,
+    { timeoutMs: TOAST_MS },
+  )
+}
+
+function wrappedRowsOf(
+  labels: readonly string[],
+  gap: number,
+  columns: number,
+): number {
+  let rows = 1
+  let used = 0
+  for (const label of labels) {
+    const cells = cellsOf(label)
+    if (used > 0 && used + gap + cells > columns) {
+      rows += 1
+      used = cells
+    } else {
+      used += (used > 0 ? gap : 0) + cells
+    }
+  }
+  return rows
 }
 
 async function handBack($: EngineInterface): Promise<void> {
@@ -500,6 +553,7 @@ async function handBack($: EngineInterface): Promise<void> {
 }
 
 async function open($: EngineInterface, question: string): Promise<void> {
+  pins += 1
   await pickQuote($)
   await availableTools($)
   const opened = await $.ui.open(PANE_OPEN)
@@ -551,123 +605,130 @@ export const register: Register = (on, options) => {
     return {}
   })
 
+  on('ui.scroll', { requestId: PANE }, async ($, e, next) => {
+    if (!isViewShown || e.origin.kind !== 'person') {
+      return next(e)
+    }
+    wheel += e.by
+    redraw($)
+    return {}
+  })
+
+  on('ui.message', { requestId: PANE }, async ($, e, next) => {
+    const row = copyRowOf(e.data)
+    if (row !== undefined) {
+      await copyAnswer($, row, e.surface)
+    }
+    return next(e)
+  })
+
+  on('ui.fault', { requestId: PANE }, async ($, e, next) => {
+    isViewBroken = true
+    $.ui.log(`the thread view failed (${e.phase}): ${e.reason}`, {
+      to: 'debug',
+    })
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Markdown, Text } = $.ui.resolve(e)
     const now = await read($, chat)
     const setup = setupOf(now, defaults)
-    const modeLabel = MODE_LABELS[setup.mode]
     const isWhole = setup.mode === 'whole'
+    const columns = e.props.bodyColumns
+    const thread = fittedOf(now.rows, streamed, running !== undefined)
+    const modeLabel = MODE_LABELS[setup.mode]
+    const toolsLabel = now.isToolsOpen ? 'Tools ▴' : 'Tools'
+    const footer = [
+      running === undefined ? 'New' : 'Stop',
+      '·',
+      modeLabel,
+      '·',
+      toolsLabel,
+      '·',
+      'To main',
+    ]
+    const switches = [
+      ...GROUPS.map(group => group.label),
+      ...(isWhole ? now.servers : []),
+    ].map(label => `✓ ${label}`)
+    const chromeRows =
+      HEADER_ROWS +
+      INPUT_ROWS +
+      wrappedRowsOf(footer, FOOTER_GAP, columns) +
+      (now.isToolsOpen ? wrappedRowsOf(switches, TOOL_SWITCH_GAP, columns) : 0)
+    const room = Math.max(
+      FEWEST_THREAD_ROWS,
+      e.props.scroll.bodyRows - chromeRows,
+    )
+    const isDocked = e.props.placement !== 'inline'
+    const viewOf = (): JSX.Element | undefined => {
+      if (
+        isViewBroken ||
+        (e.surface !== 'terminal' && e.surface !== 'desktop')
+      ) {
+        return undefined
+      }
+      const { Client } = $.ui.resolve(e)
+      const props = { ...thread, wheel, pin: pins }
+      const height = isDocked
+        ? room
+        : Math.min(room, itemsOf(thread, columns, []).length + RULE_ROWS)
+      return (
+        <Box mono flexDirection="column">
+          <Client
+            key="thread"
+            module="./thread-view.tsx"
+            width="100%"
+            height={height}
+            props={props}
+          />
+        </Box>
+      )
+    }
+    const view = viewOf()
+    isViewShown = view !== undefined
     return (
       <Box flexDirection="column">
-        <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-          <Button
-            key="mode"
-            dimColor={now.messages.length > 0}
-            onPress={async () => {
-              await switchMode($)
-            }}
-          >
-            {modeLabel}
-          </Button>
-          {running === undefined ? (
-            <Button
-              key="new"
-              onPress={async () => {
-                await startNew($)
-              }}
-            >
-              New
-            </Button>
-          ) : (
-            <Button
-              key="stop"
-              onPress={async () => {
-                running?.abort()
-                await backToBox($)
-              }}
-            >
-              Stop
-            </Button>
-          )}
-          <Button
-            key="hand-back"
-            onPress={async () => {
-              await handBack($)
-            }}
-          >
-            Chat in main session
-          </Button>
-        </Box>
-        <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-          <Text>Tools:</Text>
-          {GROUPS.map(group => (
-            <Button
-              key={group.id}
-              dimColor={!setup.groups[group.id]}
-              onPress={async () => {
-                await toggleGroup($, group.id)
-              }}
-            >
-              {`${setup.groups[group.id] ? '✓' : '·'} ${group.label}`}
-            </Button>
-          ))}
-          {isWhole && (
-            <Button
-              key="mcp"
-              onPress={async () => {
-                await toggleServerList($)
-              }}
-            >
-              {now.isServerListOpen ? 'MCP ▴' : 'MCP …'}
-            </Button>
-          )}
-        </Box>
-        {isWhole && now.isServerListOpen && (
-          <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-            {now.servers.length === 0 && (
-              <Text dimColor>No MCP server is connected.</Text>
+        <Text wrap="truncate-end">
+          <Text color="claude">▎ </Text>
+          {aboutOf(now.quote, columns)}
+        </Text>
+        <Text wrap="truncate-end">
+          <Text color="claude">▎ </Text>
+          <Text dimColor>{summaryOf(setup, now.serversOn)}</Text>
+        </Text>
+        {view ?? (
+          <Box flexDirection="column" overflowY="scroll">
+            {now.rows.map(row => {
+              if (row.kind === 'you') {
+                return (
+                  <Box flexDirection="row" marginTop={1}>
+                    <Text color="claude" weight="bold">
+                      ›{' '}
+                    </Text>
+                    <Text weight="bold">{row.text}</Text>
+                  </Box>
+                )
+              }
+              if (row.kind === 'tool') {
+                return (
+                  <Text dimColor wrap="truncate-end">
+                    {`${STATE_MARKS[row.state]} ${toolTextOf(row)}`}
+                  </Text>
+                )
+              }
+              if (row.kind === 'answer') {
+                return <Markdown text={row.text} />
+              }
+              return <Text dimColor>{row.text}</Text>
+            })}
+            {streamed !== '' && <Markdown text={streamed} />}
+            {running !== undefined && streamed === '' && (
+              <Text dimColor>…</Text>
             )}
-            {now.servers.map(server => (
-              <Button
-                key={`mcp-${server}`}
-                dimColor={!now.serversOn.includes(server)}
-                onPress={async () => {
-                  await toggleServer($, server)
-                }}
-              >
-                {`${now.serversOn.includes(server) ? '✓' : '·'} ${server}`}
-              </Button>
-            ))}
           </Box>
         )}
-        <Text dimColor wrap="truncate-end">
-          {aboutOf(now.quote, e.props.bodyColumns)}
-        </Text>
-        <Box flexDirection="column" overflowY="scroll">
-          {now.rows.map(row => {
-            if (row.kind === 'you') {
-              return (
-                <Box flexDirection="row" marginTop={1}>
-                  <Text weight="bold">You: </Text>
-                  <Text>{row.text}</Text>
-                </Box>
-              )
-            }
-            if (row.kind === 'tool') {
-              return (
-                <Text
-                  dimColor
-                >{`● ${row.label} ${STATE_MARKS[row.state]}`}</Text>
-              )
-            }
-            if (row.kind === 'answer') {
-              return <Markdown text={row.text} />
-            }
-            return <Text dimColor>{row.text}</Text>
-          })}
-          {streamed !== '' && <Markdown text={streamed} />}
-          {running !== undefined && streamed === '' && <Text dimColor>…</Text>}
-        </Box>
         <Input
           key="ask"
           placeholder="Ask about it"
@@ -681,6 +742,90 @@ export const register: Register = (on, options) => {
             void ask($, value.trim())
           }}
         />
+        <Box flexDirection="row" flexWrap="wrap" columnGap={FOOTER_GAP}>
+          {running === undefined ? (
+            <Button
+              key="new"
+              plain
+              onPress={async () => {
+                await startNew($)
+              }}
+            >
+              New
+            </Button>
+          ) : (
+            <Button
+              key="stop"
+              plain
+              onPress={async () => {
+                running?.abort()
+                await backToBox($)
+              }}
+            >
+              Stop
+            </Button>
+          )}
+          <Text dimColor>·</Text>
+          <Button
+            key="mode"
+            plain
+            dimColor={now.messages.length > 0}
+            onPress={async () => {
+              await switchMode($)
+            }}
+          >
+            {modeLabel}
+          </Button>
+          <Text dimColor>·</Text>
+          <Button
+            key="tools"
+            plain
+            onPress={async () => {
+              await toggleTools($)
+            }}
+          >
+            {toolsLabel}
+          </Button>
+          <Text dimColor>·</Text>
+          <Button
+            key="hand-back"
+            plain
+            onPress={async () => {
+              await handBack($)
+            }}
+          >
+            To main
+          </Button>
+        </Box>
+        {now.isToolsOpen && (
+          <Box flexDirection="row" flexWrap="wrap" columnGap={TOOL_SWITCH_GAP}>
+            {GROUPS.map(group => (
+              <Button
+                key={group.id}
+                plain
+                dimColor={!setup.groups[group.id]}
+                onPress={async () => {
+                  await toggleGroup($, group.id)
+                }}
+              >
+                {`${setup.groups[group.id] ? '✓' : '·'} ${group.label}`}
+              </Button>
+            ))}
+            {isWhole &&
+              now.servers.map(server => (
+                <Button
+                  key={`mcp-${server}`}
+                  plain
+                  dimColor={!now.serversOn.includes(server)}
+                  onPress={async () => {
+                    await toggleServer($, server)
+                  }}
+                >
+                  {`${now.serversOn.includes(server) ? '✓' : '·'} ${server}`}
+                </Button>
+              ))}
+          </Box>
+        )}
       </Box>
     )
   })

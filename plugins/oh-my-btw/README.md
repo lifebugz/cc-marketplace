@@ -13,8 +13,8 @@ you use it. In VS Code and the Desktop app, Claude Code itself keeps the
 line in the next turn. In all three, what you ask in the pane and its answers
 stay out.
 
-Tested with Claude Code 2.1.346 in the terminal, in the fullscreen view, and
-through the protocol that VS Code (2.1.346) and the Desktop app (2.1.345) use,
+Tested with Claude Code 2.1.348 in the terminal, in the fullscreen view, and
+through the protocol that VS Code (2.1.347) and the Desktop app (2.1.347) use,
 without their windows.
 
 ## Install
@@ -31,35 +31,51 @@ works while Claude is working.
 
 ```
 ┌ oh my btw ─────────────────────────────────────────────┐
-│ [Whole conversation] [New] [Chat in main session]      │
-│ Tools: [✓ Files] [✓ Web] [✓ Shell] [· Edit] [MCP …]    │
-│ About: "the text you selected, first 2 lines"          │
+│ ▎ "the text you selected, first 2 lines"               │
+│ ▎ whole chat · files web shell                         │
+│ › what does "idempotent" mean here?                    │
 │                                                        │
-│ You: what does "idempotent" mean here?                 │
-│ ● Read hooks/register.ts ✓                             │
-│ (the answer)                                           │
+│ ✓ Read hooks/register.ts                               │
 │                                                        │
-│ Ask about it                                    ask    │
+│ (the answer, its tables fitted to the pane)            │
+│                                                   copy │
+│ ───────────────────────────────────────────── 100% ──  │
+│ Ask about it                                  ⏎ ask    │
+│ New · Whole chat · Tools · To main                     │
 └────────────────────────────────────────────────────────┘
 ```
 
+The two lines at the top show what you asked about, then the mode and the tools
+that are on.
+
 | Button                 | What it does                                                                                                           |
 | :--------------------- | :--------------------------------------------------------------------------------------------------------------------- |
-| `Whole conversation`   | Switches to `From scratch` and back. Only before the first question: after it, the button is dim and the mode is fixed |
 | `New`                  | Starts an empty side chat. Its place shows `Stop` while an answer runs                                                 |
 | `Stop`                 | Stops the answer and any tool call it is running                                                                       |
-| `Chat in main session` | Puts the last side answer, as a quote, into the empty main prompt box. Nothing is sent                                 |
+| `Whole chat`           | Switches to `From scratch` and back. Only before the first question: after it, the button is dim and the mode is fixed |
+| `Tools`                | Opens a row of switches: one per group of tools and, in whole chat mode, one per connected MCP server (all start off)  |
 | `✓ Files` and the rest | Switch a group of tools on (`✓`) or off (`·`) for the next step                                                        |
-| `MCP …`                | Opens one switch per connected MCP server. All start off                                                               |
+| `To main`              | Puts the last side answer, as a quote, into the empty main prompt box. Nothing is sent                                 |
 
-`Chat in main session` quotes the answer line by line (`> `) and leaves a blank
-line for you to type after it. When the main prompt box has text, it fills
-nothing and says `Your prompt box has text in it. Send or clear it, then try
-again.`
+In the thread:
+
+- A tool call is one line: `✓` done, `✗` failed, `·` refused or stopped, and a
+  spinner while it runs. A line that ends in `▸` is cut: click it to see all of
+  it.
+- `copy` under an answer puts that answer, as Markdown, on the clipboard.
+- The mouse wheel, or the arrow and page keys while the pane has the keyboard,
+  scroll the thread. The line under it shows how far down you are. While an
+  answer comes in, the thread stays at its end, unless you scrolled up.
+- Tables fit the pane: a column wraps its text, and a table too narrow for its
+  columns turns into a list.
+
+`To main` quotes the answer line by line (`> `) and leaves a blank line for you
+to type after it. When the main prompt box has text, it fills nothing and says
+`Your prompt box has text in it. Send or clear it, then try again.`
 
 ## Two modes
 
-**Whole conversation** (the default) continues the main chat: the side chat
+**Whole chat** (the default) continues the main chat: the side chat
 reads everything Claude has read, then your quote and question. It needs one
 finished reply in the main chat first; before that, the pane says to switch to
 `From scratch` or to ask again later.
@@ -92,7 +108,7 @@ it.
 - Every other tool is refused, whatever you switch on: Agent, AskUserQuestion,
   the task, plan and schedule tools, and so on. So is a command in the
   background.
-- In whole conversation mode the model also sees the main chat's tool list, and
+- In whole chat mode the model also sees the main chat's tool list, and
   the mod refuses a call to a tool that is off. MCP switches exist only there.
 - From scratch offers only the built-in tools of the groups that are on: Read,
   LSP, WebSearch, WebFetch, Bash, Edit, Write and NotebookEdit. Grep, Glob and
@@ -103,13 +119,13 @@ it.
 `/config` has five rows for the mod. They set how each new side chat starts;
 the pane's switches change only the chat you are in.
 
-| Row             | Values                                           |
-| :-------------- | :----------------------------------------------- |
-| Side chat knows | `whole conversation` (default) or `from scratch` |
-| Files tools on  | on (default)                                     |
-| Web tools on    | on (default)                                     |
-| Shell tools on  | on (default)                                     |
-| Edit tools on   | off (default)                                    |
+| Row             | Values                                                                    |
+| :-------------- | :------------------------------------------------------------------------ |
+| Side chat knows | `whole conversation` (default, the pane's `Whole chat`) or `from scratch` |
+| Files tools on  | on (default)                                                              |
+| Web tools on    | on (default)                                                              |
+| Shell tools on  | on (default)                                                              |
+| Edit tools on   | off (default)                                                             |
 
 ## What it costs
 
@@ -117,12 +133,12 @@ Each answer is one or more model requests: one per step, and a step that calls
 tools leads to another. These numbers are from test runs with a main chat of
 about 62,000 tokens:
 
-| Mode               | Read from the prompt cache | New input each step                                 |
-| :----------------- | :------------------------- | :-------------------------------------------------- |
-| Whole conversation | the main chat, 62,742      | the side chat so far: 39, then 146, then 1,228      |
-| From scratch       | nothing                    | system prompt, tools and side chat: 715, then 1,126 |
+| Mode         | Read from the prompt cache | New input each step                                 |
+| :----------- | :------------------------- | :-------------------------------------------------- |
+| Whole chat   | the main chat, 62,742      | the side chat so far: 39, then 146, then 1,228      |
+| From scratch | nothing                    | system prompt, tools and side chat: 715, then 1,126 |
 
-- In whole conversation mode the main chat comes from the prompt cache (a saved
+- In whole chat mode the main chat comes from the prompt cache (a saved
   copy the API reads at a far lower price). The side chat's own messages are
   sent again in full at each step, and none of them is cached, so a big tool
   result costs again at every later step.
@@ -139,7 +155,7 @@ about 62,000 tokens:
   keys go there is not tested. The quote from a selection needs the terminal's
   fullscreen view (`/tui fullscreen`); elsewhere the quote is Claude's last
   answer.
-- In whole conversation mode a tool that Claude Code loads on demand (in the
+- In whole chat mode a tool that Claude Code loads on demand (in the
   tests, WebSearch and the MCP tools) can't be loaded into the side chat. When
   the model looks one up, the mod answers with what the tool does, and the
   model calls it with the inputs it names. A wrong input comes back as an
@@ -150,4 +166,9 @@ about 62,000 tokens:
   offers it as optional, and a wrong guess comes back as an error.
 - After you click a switch, the keys go back to the pane's text box, unless the
   main prompt box has text in it.
+- In the terminal you can't select the thread's text with the mouse: use `copy`
+  under an answer.
+- VS Code draws the thread as plain rows, with Claude Code's own Markdown, since
+  it can't run the mod's thread view. The Desktop app gets the thread view, but
+  how it draws there was not checked on screen.
 - One side chat at a time, and no model picker.

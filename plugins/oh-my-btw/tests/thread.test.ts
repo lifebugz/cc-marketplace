@@ -4,6 +4,7 @@ import type { Chat, Row } from '../types'
 import {
   aboutOf,
   blockQuoteOf,
+  copyRowOf,
   emptyChat,
   failureOf,
   freshChat,
@@ -40,11 +41,11 @@ describe('the quote', () => {
     expect(lastAnswerOf([{ role: 'user', text: 'Hello' }])).toBeUndefined()
   })
 
-  test('the About line shows two lines at most, cut to the pane', () => {
-    expect(aboutOf('one\ntwo', 40)).toBe('About: "one / two"')
-    expect(aboutOf('one\ntwo\nthree', 40)).toBe('About: "one / two…"')
-    expect(aboutOf('x'.repeat(50), 30)).toBe(`About: "${'x'.repeat(20)}…"`)
-    expect(aboutOf('', 40)).toBe('About: nothing quoted. Ask anything.')
+  test('the quote line shows two lines at most, cut to the pane', () => {
+    expect(aboutOf('one\ntwo', 40)).toBe('"one / two"')
+    expect(aboutOf('one\ntwo\nthree', 40)).toBe('"one / two…"')
+    expect(aboutOf('x'.repeat(50), 30)).toBe(`"${'x'.repeat(26)}…"`)
+    expect(aboutOf('', 40)).toBe('Nothing quoted. Ask anything.')
   })
 })
 
@@ -143,7 +144,9 @@ describe('replies', () => {
     expect(
       toolLabelOf('mcp__bun-docs__list_bun_pages', { path: '/docs/runtime' }),
     ).toBe('mcp__bun-docs__list_bun_pages /docs/runtime')
-    expect(toolLabelOf('Bash', { command: 'x'.repeat(100) })).toHaveLength(80)
+    expect(toolLabelOf('Bash', { command: 'x'.repeat(2000) })).toHaveLength(
+      1000,
+    )
   })
 
   test("a tool row's state changes by its call's id", () => {
@@ -216,5 +219,16 @@ describe('the thread', () => {
       servers: ['bun-docs'],
       quote: QUOTED.quote,
     })
+  })
+})
+
+describe('a copy request from the thread view', () => {
+  test('names a row by its index, and anything else is ignored', () => {
+    expect(copyRowOf({ copy: 3 })).toBe(3)
+    expect(copyRowOf({ copy: -1 })).toBeUndefined()
+    expect(copyRowOf({ copy: 1.5 })).toBeUndefined()
+    expect(copyRowOf({ copy: '3' })).toBeUndefined()
+    expect(copyRowOf([3])).toBeUndefined()
+    expect(copyRowOf(null)).toBeUndefined()
   })
 })

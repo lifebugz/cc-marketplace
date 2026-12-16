@@ -25,8 +25,10 @@ interface World {
   readonly requests: ModelCompleteInput[]
   readonly calls: AgentCallArgs[]
   readonly toasts: string[]
+  readonly copies: string[]
   readonly fills: string[]
   readonly opened: PaneOpenArgs[]
+  readonly logs: string[]
   readonly arrived: Promise<void>
 }
 
@@ -102,8 +104,10 @@ function engine(on: On, stage: Stage = {}): World {
     requests: [],
     calls: [],
     toasts: [],
+    copies: [],
     fills: [],
     opened: [],
+    logs: [],
     arrived: new Promise<void>(resolve => {
       arrive = resolve
     }),
@@ -137,6 +141,14 @@ function engine(on: On, stage: Stage = {}): World {
   on('ui.open', (_$, e) => {
     world.opened.push(e)
     return { value: { isPlaced: true } }
+  })
+  on('ui.copy', (_$, e) => {
+    world.copies.push(e.text)
+    return { value: { isCopied: true } }
+  })
+  on('ui.log', (_$, e) => {
+    world.logs.push(e.text)
+    return { value: undefined }
   })
   on('ui.toast', (_$, e) => {
     world.toasts.push(e.text)
@@ -177,27 +189,73 @@ async function start($: Engine): Promise<void> {
   })
 }
 
-async function pane($: Engine): Promise<Mounted<'terminal', 'Pane'>> {
-  return $.ui.mount({
+const PANE_PROPS = {
+  title: 'oh my btw',
+  isFocused: true,
+  bodyColumns: 58,
+  placement: 'dock',
+  scroll: { offset: 0, bodyRows: 30 },
+  view: {},
+} as const
+const THREAD = { in: 'thread', columns: 58, rows: 24 } as const
+const WHEEL = {
+  component: 'Pane',
+  requestId: 'oh-my-btw',
+  offset: 0,
+  bodyRows: 30,
+  contentRows: 30,
+  origin: { kind: 'person' },
+} as const
+const TABLE = [
+  '| Step | Who | What happens |',
+  '|---|---|---|',
+  '| 1 | A stranger | sends 20 sign-ins for dana@example.com; each gets 401 |',
+].join('\n')
+
+async function pane(
+  $: Engine,
+  surface: 'terminal' | 'desktop' = 'terminal',
+): Promise<Mounted<'terminal' | 'desktop', 'Pane'>> {
+  const ui = await $.ui.mount({
     plugin: 'oh-my-btw',
-    surface: 'terminal',
+    surface,
     component: 'Pane',
     requestId: 'oh-my-btw',
-    props: {
-      title: 'oh my btw',
-      isFocused: true,
-      bodyColumns: 58,
-      placement: 'dock',
-      scroll: { offset: 0, bodyRows: 30 },
-      view: {},
-    },
+    props: PANE_PROPS,
   })
+  await ui.resize(THREAD)
+  return ui
 }
 
-async function opened($: Engine): Promise<Mounted<'terminal', 'Pane'>> {
+async function opened(
+  $: Engine,
+  surface: 'terminal' | 'desktop' = 'terminal',
+): Promise<Mounted<'terminal' | 'desktop', 'Pane'>> {
   await start($)
   await $.command.run({ command: 'oh-my-btw', args: '', ...TYPED })
-  return pane($)
+  return pane($, surface)
+}
+
+async function threadOf(
+  find: Mounted<'terminal' | 'desktop', 'Pane'>['find'],
+): Promise<readonly string[]> {
+  const view = await find({ in: 'thread', type: 'Box' })
+  return (view?.children ?? []).map(shownOf)
+}
+
+function shownOf(node: unknown): string {
+  if (typeof node === 'string') {
+    return node
+  }
+  if (
+    typeof node === 'object' &&
+    node !== null &&
+    'children' in node &&
+    Array.isArray(node.children)
+  ) {
+    return node.children.map(shownOf).join('')
+  }
+  return ''
 }
 
 function messagesOf(
@@ -257,18 +315,20 @@ describe('/oh-my-btw', () => {
   test("quotes the selection, else Claude's last answer", async ($, on) => {
     engine(on, { selection: SELECTED })
     const selected = await opened($)
-    const about = await selected.find({ type: 'Text', text: /^About:/ })
+    const quote = await selected.find({ type: 'Text', text: /^▎ "/ })
 
-    expect(about?.text).toBe(`About: "${SELECTED}"`)
+    expect(quote?.text).toBe(`▎ "${SELECTED}"`)
     await selected.unmount()
   })
 
   test("with nothing selected the quote is Claude's last answer", async ($, on) => {
     engine(on)
     const ui = await opened($)
-    const about = await ui.find({ type: 'Text', text: /^About:/ })
+    const quote = await ui.find({ type: 'Text', text: /^▎ "/ })
+    const summary = await ui.find({ type: 'Text', text: /^▎ whole/ })
 
-    expect(about?.text).toBe(`About: "${LAST_ANSWER}"`)
+    expect(quote?.text).toBe(`▎ "${LAST_ANSWER}"`)
+    expect(summary?.text).toBe('▎ whole chat · files web shell')
     await ui.unmount()
   })
 })
@@ -292,9 +352,11 @@ describe('whole conversation', () => {
     expect(textsOf(first)).toContain(
       'Tools on in this side chat: Bash, Read, WebSearch.',
     )
-    expect(
-      (await ui.find({ type: 'Markdown', text: /nothing changes/ }))?.text,
-    ).toBe('It means nothing changes.')
+    expect((await threadOf(ui.find)).slice(0, 3)).toEqual([
+      '› Why does it matter?',
+      ' ',
+      'It means nothing changes.',
+    ])
     await ui.unmount()
   })
 
@@ -314,9 +376,9 @@ describe('whole conversation', () => {
     await ui.input({ key: 'ask', text: 'Now?' })
 
     expect(early).toBe(0)
-    expect(
-      (await ui.find({ type: 'Text', text: /finished reply/ }))?.text,
-    ).toContain('Switch to From scratch')
+    expect((await threadOf(ui.find)).join(' ')).toContain(
+      'Switch to From scratch',
+    )
     expect(world.requests).toHaveLength(1)
     await ui.unmount()
   })
@@ -406,9 +468,7 @@ describe('tools', () => {
     expect(blocksOf(sent.at(-1), 'tool_result')).toEqual([
       { type: 'tool_result', tool_use_id: 't1', content: 'ran Read' },
     ])
-    expect(
-      (await ui.find({ type: 'Text', text: /Read \/work\/notes\.txt/ }))?.text,
-    ).toBe('● Read /work/notes.txt ✓')
+    expect(await threadOf(ui.find)).toContain('✓ Read /work/notes.txt')
     await ui.unmount()
   })
 
@@ -435,9 +495,7 @@ describe('tools', () => {
         is_error: true,
       },
     ])
-    expect(
-      (await ui.find({ type: 'Text', text: /Edit \/work\/a/ }))?.text,
-    ).toBe('● Edit /work/a (refused)')
+    expect(await threadOf(ui.find)).toContain('· Edit /work/a (refused)')
     await ui.unmount()
   })
 
@@ -490,7 +548,7 @@ describe('tools', () => {
     })
     const ui = await opened($)
 
-    await ui.press({ key: 'mcp' })
+    await ui.press({ key: 'tools' })
     await ui.press({ key: 'mcp-bun-docs' })
     await ui.input({ key: 'ask', text: 'How do I serve?' })
 
@@ -507,6 +565,7 @@ describe('tools', () => {
     const ui = await opened($)
 
     await ui.input({ key: 'ask', text: 'First?' })
+    await ui.press({ key: 'tools' })
     await ui.press({ key: 'web' })
     await ui.input({ key: 'ask', text: 'Second?' })
 
@@ -526,7 +585,7 @@ describe('tools', () => {
 
     expect(world.requests).toHaveLength(40)
     expect(world.calls).toHaveLength(40)
-    expect((await ui.find({ type: 'Text', text: /40 steps/ }))?.text).toBe(
+    expect(await threadOf(ui.find)).toContain(
       'Stopped after 40 steps. Ask a follow-up to go on.',
     )
     await ui.unmount()
@@ -564,12 +623,8 @@ describe('the pane', () => {
     await ui.press({ key: 'stop' })
     await asking
 
-    expect((await ui.find({ type: 'Text', text: /Bash sleep 9/ }))?.text).toBe(
-      '● Bash sleep 9 (stopped)',
-    )
-    expect((await ui.find({ type: 'Text', text: /^Stopped\.$/ }))?.text).toBe(
-      'Stopped.',
-    )
+    expect(await threadOf(ui.find)).toContain('· Bash sleep 9 (stopped)')
+    expect(await threadOf(ui.find)).toContain('Stopped.')
     expect(await ui.find({ type: 'Button', key: 'new' })).toBeDefined()
     await ui.unmount()
   })
@@ -582,7 +637,7 @@ describe('the pane', () => {
     await ui.press({ key: 'new' })
     await ui.press({ key: 'mode' })
 
-    expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
+    expect(await threadOf(ui.find)).not.toContain('It means nothing changes.')
     expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe(
       'From scratch',
     )
@@ -601,12 +656,12 @@ describe('the pane', () => {
       resume: { id: 'old' },
     })
 
-    expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
+    expect(await threadOf(ui.find)).not.toContain('It means nothing changes.')
     await ui.unmount()
   })
 })
 
-describe('Chat in main session', () => {
+describe('To main', () => {
   test('quotes the last side answer into an empty prompt box', async ($, on) => {
     const world = engine(on, { replies: [saying('It means\n\nno change.')] })
     const ui = await opened($)
@@ -640,6 +695,225 @@ describe('Chat in main session', () => {
 
     expect(world.fills).toEqual([])
     expect(world.toasts).toEqual(['No side answer to bring back yet.'])
+    await ui.unmount()
+  })
+})
+
+describe('the thread view', () => {
+  test('a chat past the 100,000 characters a Client takes shows its newest turns, and copy still finds its answer', async ($, on) => {
+    const long = (tag: string): string => `${tag} ${'word '.repeat(8000)}end.`
+    const world = engine(on, {
+      replies: [
+        saying(long('One')),
+        saying(long('Two')),
+        saying(long('Three')),
+      ],
+    })
+    const ui = await opened($)
+
+    await ui.input({ key: 'ask', text: 'First?' })
+    await ui.input({ key: 'ask', text: 'Second?' })
+    await ui.input({ key: 'ask', text: 'Third?' })
+    const atEnd = await threadOf(ui.find)
+    await ui.press({ key: 'copy-5' })
+    await $.ui.scroll({ ...WHEEL, by: -100_000 })
+    const atStart = await threadOf(ui.find)
+
+    expect(atEnd.join('\n')).toMatch(/word end\./)
+    expect(world.copies).toEqual([long('Three')])
+    expect(atStart[0]).toBe('The start of this chat is too long to show here.')
+    expect(atStart.join('\n')).toContain('› Second?')
+    expect(atStart.join('\n')).not.toContain('First?')
+    await ui.unmount()
+  })
+
+  test('one answer past 100,000 characters shows its end, and copy takes all of it', async ($, on) => {
+    const huge = `Start ${'word '.repeat(25000)}end.`
+    const world = engine(on, { replies: [saying(huge)] })
+    const ui = await opened($)
+
+    await ui.input({ key: 'ask', text: 'All?' })
+    const atEnd = await threadOf(ui.find)
+    await ui.press({ key: 'copy-1' })
+    await $.ui.scroll({ ...WHEEL, by: -100_000 })
+    const atStart = await threadOf(ui.find)
+
+    expect(atEnd.join('\n')).toMatch(/word end\./)
+    expect(world.copies).toEqual([huge])
+    expect(atStart[0]).toBe('The start of this chat is too long to show here.')
+    expect(atStart[2]).toMatch(/^…/)
+    expect(atStart.join('\n')).not.toContain('Start')
+    await ui.unmount()
+  })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    test(`a table answer fits the pane on ${surface}`, async ($, on) => {
+      const world = engine(on, { replies: [saying(TABLE)] })
+      const ui = await opened($, surface)
+
+      await ui.input({ key: 'ask', text: 'Who can lock her out?' })
+
+      const lines = await threadOf(ui.find)
+      expect(lines).toContain(
+        '│ 1    │ A stranger │ sends 20 sign-ins for              │',
+      )
+      expect(lines).toContain(
+        '│      │            │ dana@example.com; each gets 401    │',
+      )
+      expect(Math.max(...lines.map(line => line.length))).toBe(58)
+      expect(
+        world.logs.filter(log => log.startsWith('the thread view failed')),
+      ).toEqual([])
+      await ui.unmount()
+    })
+  }
+
+  test('a long tool row is one line with its state first, and a press unfolds it', async ($, on) => {
+    const description = `Read how the sign-in limit works in ${'src/'.repeat(12)}limit.ts`
+    engine(on, {
+      replies: [
+        calling('t1', 'Bash', { command: 'ls', description }),
+        saying('Done.'),
+      ],
+    })
+    const ui = await opened($)
+
+    await ui.input({ key: 'ask', text: 'How?' })
+    const folded = await threadOf(ui.find)
+    await ui.press({ key: 'tool-t1' })
+    const unfolded = await threadOf(ui.find)
+
+    const row = folded.find(line => line.startsWith('✓ Bash Read how'))
+    expect(row).toBe(
+      '✓ Bash Read how the sign-in limit works in src/src/src/… ▸',
+    )
+    expect(unfolded).toContain(
+      '✓ Bash Read how the sign-in limit works in src/src/src/… ▾',
+    )
+    expect(unfolded.join('')).toContain('limit.ts')
+    await ui.unmount()
+  })
+
+  test('copy under an answer puts that answer on the clipboard', async ($, on) => {
+    const world = engine(on)
+    const ui = await opened($)
+
+    await ui.input({ key: 'ask', text: 'Why?' })
+    await ui.press({ key: 'copy-1' })
+
+    expect(world.copies).toEqual(['It means nothing changes.'])
+    expect(world.toasts).toEqual(['Copied the answer.'])
+    await ui.unmount()
+  })
+
+  test('the thread stays at its end, the wheel scrolls it, and a new question goes back to the end', async ($, on) => {
+    const long = Array.from(
+      { length: 40 },
+      (_, index) => `Line ${String(index)}.`,
+    ).join('\n\n')
+    engine(on, { replies: [saying(long), saying('Short.')] })
+    const ui = await opened($)
+
+    await ui.input({ key: 'ask', text: 'Long?' })
+    const atEnd = await threadOf(ui.find)
+    await $.ui.scroll({ ...WHEEL, by: -10 })
+    const scrolled = await threadOf(ui.find)
+    await ui.input({ key: 'ask', text: 'Short?' })
+    const asked = await threadOf(ui.find)
+
+    expect(atEnd).toContain('Line 39.')
+    expect(atEnd.at(-1)).toMatch(/─ 100% ──$/)
+    expect(scrolled).not.toContain('Line 39.')
+    expect(scrolled.at(-1)).toMatch(/─ \d\d% ──$/)
+    expect(asked).toContain('Short.')
+    await ui.unmount()
+  })
+
+  test('a running tool spins on the frame clock, and stands still when motion is reduced', async ($, on) => {
+    const world = engine(on, {
+      replies: [calling('t1', 'Bash', { command: 'sleep 9' }), saying('Next.')],
+      isToolHeld: true,
+    })
+    const ui = await opened($)
+
+    const asking = ui.input({ key: 'ask', text: 'Wait' })
+    await world.arrived
+    const first = await threadOf(ui.find)
+    await ui.advance(100)
+    const next = await threadOf(ui.find)
+    await ui.setMotionReduced(true)
+    const still = await threadOf(ui.find)
+    await ui.press({ key: 'stop' })
+    await asking
+
+    expect(first).toContain('⠋ Bash sleep 9')
+    expect(next).toContain('⠙ Bash sleep 9')
+    expect(still).toContain('• Bash sleep 9')
+    await ui.unmount()
+  })
+
+  test('the thread takes the rows the quote and the footer leave, open switches included', async ($, on) => {
+    engine(on)
+    const ui = await opened($)
+
+    const closed = (await ui.find({ type: 'Client' }))?.props['height']
+    await ui.press({ key: 'tools' })
+    const open = (await ui.find({ type: 'Client' }))?.props['height']
+
+    expect(closed).toBe(26)
+    expect(open).toBe(25)
+    await ui.unmount()
+  })
+
+  test('inline, the thread is only as tall as what it holds', async ($, on) => {
+    engine(on)
+    await start($)
+    await $.command.run({ command: 'oh-my-btw', args: '', ...TYPED })
+    const ui = await $.ui.mount({
+      plugin: 'oh-my-btw',
+      surface: 'terminal',
+      component: 'Pane',
+      requestId: 'oh-my-btw',
+      props: {
+        ...PANE_PROPS,
+        placement: 'inline',
+        scroll: { offset: 0, bodyRows: 11 },
+      },
+    })
+
+    const empty = (await ui.find({ type: 'Client' }))?.props['height']
+    await ui.input({ key: 'ask', text: 'Why?' })
+    const answered = (await ui.find({ type: 'Client' }))?.props['height']
+
+    expect(empty).toBe(1)
+    expect(answered).toBe(5)
+    await ui.unmount()
+  })
+
+  test('VS Code has no Client, so the thread draws as plain rows', async ($, on) => {
+    engine(on, {
+      replies: [
+        calling('t1', 'Read', { file_path: '/work/notes.txt' }),
+        saying('Port 8080.'),
+      ],
+    })
+    await start($)
+    await $.command.run({ command: 'oh-my-btw', args: '', ...TYPED })
+    const ui = await $.ui.mount({
+      plugin: 'oh-my-btw',
+      surface: 'vscode',
+      component: 'Pane',
+      requestId: 'oh-my-btw',
+      props: PANE_PROPS,
+    })
+
+    await ui.input({ key: 'ask', text: 'Which port?' })
+
+    expect(await ui.find({ type: 'Client' })).toBeUndefined()
+    expect((await ui.find({ type: 'Text', text: /notes\.txt/ }))?.text).toBe(
+      '✓ Read /work/notes.txt',
+    )
+    expect((await ui.find({ type: 'Markdown' }))?.text).toBe('Port 8080.')
     await ui.unmount()
   })
 })

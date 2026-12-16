@@ -1,6 +1,6 @@
 {
   "name": "oh-my-btw",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "/oh-my-btw opens a side chat about the text you selected, or Claude's last answer: many turns, tools you switch on and off, the whole conversation or a fresh start. In the terminal it adds nothing to what Claude reads.",
   "author": {
     "name": "lifebugz"
