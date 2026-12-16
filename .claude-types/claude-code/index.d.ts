@@ -1,4 +1,4 @@
-// Written by Claude Code 2.1.348.
+// Written by Claude Code 2.1.349.
 // Claude Code function hooks: the plugin API's TypeScript declarations.
 //
 // The engine writes this file each time it loads a mod from a folder the
@@ -363,9 +363,10 @@ declare module 'claude-code' {
   export type AgentLimits = {
       /**
        * How many agents may run at once (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`,
-       * 20 unless set): the bound one plugin's `$.agent.spawn` runs meet.
+       * by default 64, or 32 in some hosted sessions or with 4 GiB of memory or
+       * less): the bound one plugin's `$.agent.spawn` runs meet.
        *
-       * The engine may let the model's own spawns go past it.
+       * The model's own spawns may have a different limit.
        */
       concurrent: number;
       /**

@@ -55,7 +55,11 @@ that are on.
 | `Whole chat`           | Switches to `From scratch` and back. Only before the first question: after it, the button is dim and the mode is fixed |
 | `Tools`                | Opens a row of switches: one per group of tools and, in whole chat mode, one per connected MCP server (all start off)  |
 | `✓ Files` and the rest | Switch a group of tools on (`✓`) or off (`·`) for the next step                                                        |
-| `To main`              | Puts the last side answer, as a quote, into the empty main prompt box. Nothing is sent                                 |
+| `To main`              | Opens the `Send as` row, or closes it. Nothing is sent to the main chat                                                |
+| `Thread`               | Fills the empty main prompt box with the quote and every question and answer of the side chat                          |
+| `Last Q&A`             | Fills it with the quote, your last question and its answer                                                             |
+| `Summary`              | Asks the side model for a short summary, then fills it with the quote and the summary. The row shows `Summarizing…`    |
+| `Cancel`               | Closes the row, and stops a summary that is running                                                                    |
 
 In the thread:
 
@@ -69,9 +73,39 @@ In the thread:
 - Tables fit the pane: a column wraps its text, and a table too narrow for its
   columns turns into a list.
 
-`To main` quotes the answer line by line (`> `) and leaves a blank line for you
-to type after it. When the main prompt box has text, it fills nothing and says
-`Your prompt box has text in it. Send or clear it, then try again.`
+`To main` opens a row under the buttons, to choose how much of the side chat
+goes to the main chat:
+
+```
+New · Whole chat · Tools · To main ▴
+Send as:  Thread  Last Q&A  Summary  Cancel
+```
+
+Each choice only fills the main prompt box, with a blank line at the end for you
+to type on; you send it. The side chat is quoted under one line that tells the
+main Claude where it came from. When you asked about Claude's last answer, the
+prompt names it (`your last answer`) instead of copying it again. A `Thread`
+fill looks like this:
+
+```text
+Here is a side chat I had about part of this conversation:
+
+> **About:**
+> > running it twice
+>
+> **I asked:** Why does it matter?
+>
+> **Side agent:** Because the second run changes nothing.
+
+```
+
+`Summary` starts with `Here is a summary of a side chat I had about part of
+this conversation:`. Tool lines and notes are left out of every form, and so is
+a question that got no answer.
+
+When the main prompt box has text, a choice fills nothing and says `Your prompt
+box has text in it. Send or clear it, then try again.` `Summary` checks again
+when the summary comes back, since you may have typed while it ran.
 
 ## Two modes
 
@@ -146,6 +180,10 @@ about 62,000 tokens:
   the main chat to the cache once (31,485 tokens in one test).
 - Side requests leave the main chat's cache in place: in a test, the main
   chat's next request after a side chat read 62,543 tokens from the cache.
+- `Summary` is one more model request, made as a step is: in whole chat mode it
+  reads the main chat from the cache and sends the side chat; from scratch it
+  sends the side chat with its system prompt, and no tools. `Thread` and
+  `Last Q&A` make no request.
 
 ## Limits
 

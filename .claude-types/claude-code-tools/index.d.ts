@@ -395,7 +395,7 @@ declare module 'claude-code' {
       event?: string
       /** Subscription arguments, matching the event type's inputSchema. */
       arguments?: {}
-      /** Required to subscribe. One short line for the person, shown in the approval dialog and beside the subscription. Cut at 100 characters. */
+      /** Required to subscribe. One short line for the person, shown beside the subscription. Cut at 100 characters. */
       description?: string
       /** Omit it: events are pushed where the event type offers that, and polled for otherwise. Only for subscribing again after a notice that one of the two failed. */
       delivery?: "push" | "poll"
@@ -524,7 +524,7 @@ declare module 'claude-code' {
       shown?: string[]
       /** Leave out. The tool fills it with the same question as data, for a surface that draws its own: what a yes binds to, every file sent, and the entries that stay and are named. */
       question?: {
-        /** What a yes binds to: the publish is of this, or refused. */
+        /** What a yes binds to: what is sent is this, or nothing is. */
         digest: string
         title: string
         organization: {
@@ -540,7 +540,7 @@ declare module 'claude-code' {
         mode: "new" | "replace"
         /** What a yes sets off, a sentence each, in order. */
         steps: string[]
-        /** What the person is warned of, a sentence each, in this order: that a yes replaces the plugin of this name on the shelf, a file sent although its name is one a secret hides under, and that other entries stay behind unnamed. */
+        /** What the person is warned of, a sentence each, in this order: that a yes replaces the plugin of this name on the shelf, that a save is switched on and can run code, a file sent although its name is one a secret hides under, and that other entries stay behind unnamed. */
         warnings: string[]
         /** The manifest a yes writes into the folder first, if any. */
         writes?: {
@@ -656,6 +656,71 @@ declare module 'claude-code' {
     }
     request_computer: {
       task?: unknown
+    }
+    SavePlugin: {
+      /** The plugin's folder on this machine: the one that holds .claude-plugin/plugin.json, or a mod's hooks/ where there is no manifest yet. */
+      path: string
+      /** What the plugin does, in a sentence: used only for a manifest written for a folder that has none. */
+      description?: string
+      /** Leave out. The tool fills it for the question the person answers: the organization, the folder, the steps, and the files sent. */
+      shown?: string[]
+      /** Leave out. The tool fills it with the same question as data, for a surface that draws its own: what a yes binds to, every file sent, and the entries that stay and are named. */
+      question?: {
+        /** What a yes binds to: what is sent is this, or nothing is. */
+        digest: string
+        title: string
+        organization: {
+          id: string
+          name?: string
+        }
+        plugin: {
+          name: string
+          version?: string
+        }
+        folder: string
+        /** Whether a plugin of this name on the shelf is replaced. */
+        mode: "new" | "replace"
+        /** What a yes sets off, a sentence each, in order. */
+        steps: string[]
+        /** What the person is warned of, a sentence each, in this order: that a yes replaces the plugin of this name on the shelf, that a save is switched on and can run code, a file sent although its name is one a secret hides under, and that other entries stay behind unnamed. */
+        warnings: string[]
+        /** The manifest a yes writes into the folder first, if any. */
+        writes?: {
+          path: string
+          text: string
+        }
+        /** The whole count and size of what is sent. */
+        sends: {
+          files: number
+          bytes: number
+        }
+        /** The files sent, in the order of their paths. */
+        files: Array<{
+          path: string
+          bytes: number
+          sha256: string
+          /** Whether it is sent as runnable. */
+          runs: boolean
+        }>
+        /** How many entries stay on the machine and are counted here. */
+        staying: number
+        /** The entries that stay and are named, each with why. */
+        stays: Array<{
+          path: string
+          why: "link" | "hard-link" | "ignored" | "secret" | "never" | "generated" | "special" | "backslash"
+          words: string
+        }>
+        /** The list, a line each, of every file sent and every entry that stays and is named, and a last line saying so where entries stay unnamed: its sha256, and the file that holds it. */
+        list: {
+          sha256: string
+          path?: string
+        }
+        /** Present only when the lists are over the bound: how many files and entries they do not name. The list file names them. */
+        unnamed?: {
+          files: number
+          stays: number
+        }
+      }
     }
     ScheduleWakeup: {
       /** Seconds from now to wake up. Clamped to [60, 3600] by the runtime. Required unless `stop` is true. */
@@ -806,6 +871,12 @@ declare module 'claude-code' {
       contextLabel?: string
       /** How this suggestion started: 'user_asked' or 'proactive'. */
       trigger?: "user_asked" | "proactive"
+    }
+    SwitchModel: {
+      /** A name that /model takes (opus, sonnet, haiku, default) or a full model ID. */
+      model?: string
+      /** The effort level, in a call of its own, without model. */
+      effort?: "low" | "medium" | "high" | "xhigh" | "max"
     }
     TaskCreate: {
       /** A brief title for the task */
@@ -4766,6 +4837,10 @@ declare module 'claude-code' {
       backgroundLimitMs?: number
       /** @internal True if the async subagent foreground cap shortened the command's timeout */
       subagentCapApplied?: true
+      /** @internal True if the result offers `wait <task ID>` for the command that was moved at its timeout */
+      offersWaitCommand?: true
+      /** @internal True if CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS or the served cap shortened a main-agent command's timeout */
+      mainAgentCapApplied?: true
       /** Model-facing note that the session cwd was not changed by a backgrounded command containing a directory-change builtin (cd/pushd/popd/chdir) */
       backgroundCwdHint?: string
       /** True when this backgrounded command is terminated at its caller's final response, so no completion notification can follow (a synchronous subagent's command, or a headless session that takes no further input and is not waiting for background commands); absent when the command survives */
@@ -5151,6 +5226,7 @@ declare module 'claude-code' {
       listing: string
       sections?: {
         kind: string
+        source?: string
         total: number
         rows: {
           name?: string
@@ -5164,6 +5240,7 @@ declare module 'claude-code' {
         kind: string
         text: string
       }[]
+      nobodyListed?: string
     }
     ListConnectors: {
       connectors: {
@@ -5483,7 +5560,7 @@ declare module 'claude-code' {
       proposalCount: number
     }
     PublishPlugin: {
-      state: "published" | "in-review" | "publishing" | "on-shelf" | "refused"
+      state: "published" | "in-review" | "publishing" | "on-shelf" | "saved" | "scanning" | "refused"
       refusal?: string
       lines: string[]
     }
@@ -5693,6 +5770,11 @@ declare module 'claude-code' {
     }
     request_computer: {
       message: string
+    }
+    SavePlugin: {
+      state: "published" | "in-review" | "publishing" | "on-shelf" | "saved" | "scanning" | "refused"
+      refusal?: string
+      lines: string[]
     }
     ScheduleWakeup: {
       /** Epoch ms timestamp when the next wakeup will fire */
@@ -5930,6 +6012,10 @@ declare module 'claude-code' {
       }>
       trigger?: "user_asked" | "proactive"
     }
+    SwitchModel: {
+      isSwitched: boolean
+      message: string
+    }
     TaskCreate: {
       task: {
         id: string
@@ -6034,6 +6120,8 @@ declare module 'claude-code' {
       url: string
       /** @internal The model may get the result as a search result that it can cite. */
       citable?: true
+      /** @internal The tool_result sent to the model names the URL ahead of the result. */
+      namesPage?: true
       /** @internal The result holds the page's text. Only the tool_result sent to the model keeps it. */
       pageText?: true
       /** @internal Where `code` is 0: the 4xx status that the site answered, if it is known. The model does not see this field. */

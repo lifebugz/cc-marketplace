@@ -3,14 +3,16 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Chat, Row } from '../types'
 import {
   aboutOf,
-  blockQuoteOf,
   copyRowOf,
   emptyChat,
   failureOf,
   freshChat,
+  handBackAboutOf,
+  handBackOf,
   lastAnswerOf,
-  lastSideAnswerOf,
   questionTextOf,
+  sideTurnsOf,
+  summaryHandBackOf,
   textOf,
   toolLabelOf,
   toolResultOf,
@@ -182,24 +184,6 @@ describe('replies', () => {
 })
 
 describe('the thread', () => {
-  test('the last side answer is the newest answer row', () => {
-    expect(
-      lastSideAnswerOf([
-        { kind: 'answer', text: 'first' },
-        { kind: 'you', text: 'more?' },
-        { kind: 'answer', text: 'second' },
-        { kind: 'note', text: 'Stopped.' },
-      ]),
-    ).toBe('second')
-    expect(lastSideAnswerOf([{ kind: 'you', text: 'q' }])).toBeUndefined()
-  })
-
-  test('the hand-back quotes each line and leaves a blank line to type on', () => {
-    expect(blockQuoteOf('It means\n\nno change.\n')).toBe(
-      '> It means\n>\n> no change.\n\n',
-    )
-  })
-
   test('New keeps the quote and the server list, and nothing of the thread', () => {
     const used: Chat = {
       ...QUOTED,
@@ -219,6 +203,109 @@ describe('the thread', () => {
       servers: ['bun-docs'],
       quote: QUOTED.quote,
     })
+  })
+})
+
+describe('the prompt for the main chat', () => {
+  const ROWS: readonly Row[] = [
+    { kind: 'you', text: 'Why?' },
+    { kind: 'answer', text: 'It means\n\nno change.' },
+    { kind: 'you', text: 'Show me.' },
+    { kind: 'answer', text: 'Reading it.' },
+    { kind: 'tool', id: 't1', label: 'Read notes.txt', state: 'done' },
+    { kind: 'answer', text: 'Line 3 says so.' },
+    { kind: 'note', text: 'Stopped.' },
+    { kind: 'you', text: 'And then?' },
+    { kind: 'note', text: 'The model sent no answer.' },
+  ]
+  const TEXT_ABOUT = { kind: 'text', text: 'It runs twice.' } as const
+
+  test('a turn is a question and every answer after it, tools and notes left out', () => {
+    expect(sideTurnsOf(ROWS)).toEqual([
+      { question: 'Why?', answer: 'It means\n\nno change.' },
+      { question: 'Show me.', answer: 'Reading it.\n\nLine 3 says so.' },
+    ])
+  })
+
+  test('Thread quotes the text and every answered turn', () => {
+    expect(handBackOf('thread', TEXT_ABOUT, sideTurnsOf(ROWS))).toBe(
+      [
+        'Here is a side chat I had about part of this conversation:',
+        '',
+        '> **About:**',
+        '> > It runs twice.',
+        '>',
+        '> **I asked:** Why?',
+        '>',
+        '> **Side agent:** It means',
+        '>',
+        '> no change.',
+        '>',
+        '> **I asked:** Show me.',
+        '>',
+        '> **Side agent:** Reading it.',
+        '>',
+        '> Line 3 says so.',
+        '',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('Last Q&A sends only the last answered turn', () => {
+    expect(handBackOf('last', { kind: 'none' }, sideTurnsOf(ROWS))).toBe(
+      [
+        'Here is a side chat I had about part of this conversation:',
+        '',
+        '> **I asked:** Show me.',
+        '>',
+        '> **Side agent:** Reading it.',
+        '>',
+        '> Line 3 says so.',
+        '',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('a quote of the last answer is named, not copied', () => {
+    expect(handBackAboutOf('  ', 'Done.')).toEqual({ kind: 'none' })
+    expect(handBackAboutOf('Done.', ' Done.\n')).toEqual({
+      kind: 'last answer',
+    })
+    expect(handBackAboutOf('Done.', undefined)).toEqual({
+      kind: 'text',
+      text: 'Done.',
+    })
+    expect(
+      handBackOf('last', { kind: 'last answer' }, [
+        { question: 'Why?', answer: 'So.' },
+      ]),
+    ).toContain('> **About:** your last answer.\n>\n> **I asked:** Why?')
+  })
+
+  test('an empty line in the quote stays inside both quotes', () => {
+    expect(
+      handBackOf('last', { kind: 'text', text: 'one\n\ntwo' }, []),
+    ).toContain('> **About:**\n> > one\n> >\n> > two\n\n')
+  })
+
+  test('Summary wraps the summary under its own lead line', () => {
+    expect(
+      summaryHandBackOf(TEXT_ABOUT, '- You asked why.\n- Still open: tests.'),
+    ).toBe(
+      [
+        'Here is a summary of a side chat I had about part of this conversation:',
+        '',
+        '> **About:**',
+        '> > It runs twice.',
+        '>',
+        '> - You asked why.',
+        '> - Still open: tests.',
+        '',
+        '',
+      ].join('\n'),
+    )
   })
 })
 
