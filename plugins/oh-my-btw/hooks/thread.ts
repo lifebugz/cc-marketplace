@@ -21,6 +21,18 @@ export interface Said {
   readonly text: string
 }
 
+export interface SideTurn {
+  readonly question: string
+  readonly answer: string
+}
+
+export type About =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'last answer' }
+  | { readonly kind: 'text'; readonly text: string }
+
+export type HandBackForm = 'thread' | 'last'
+
 export const MAX_STEPS = 40
 
 const LABEL_FIELDS = [
@@ -43,6 +55,16 @@ const FRAMING = [
 ].join(' ')
 
 export const STEP_CAP_NOTE = `Stopped after ${String(MAX_STEPS)} steps. Ask a follow-up to go on.`
+
+export const SUMMARY_ASK = [
+  'Write a short summary of this side chat for the agent of the main conversation, who has not seen it.',
+  'Say what I asked, what you found or decided, and what is still open.',
+  'Plain text or a few bullets, at most 150 words. Do not call tools.',
+].join(' ')
+
+const THREAD_LEAD = 'Here is a side chat I had about part of this conversation:'
+const SUMMARY_LEAD =
+  'Here is a summary of a side chat I had about part of this conversation:'
 
 export const NEEDS_A_TURN =
   'Whole chat works once the main chat has a finished reply. Switch to From scratch, or ask again after Claude answers.'
@@ -78,11 +100,6 @@ export function lastAnswerOf(said: readonly Said[]): string | undefined {
   return said.findLast(
     message => message.role === 'assistant' && message.text.trim() !== '',
   )?.text
-}
-
-export function lastSideAnswerOf(rows: readonly Row[]): string | undefined {
-  const answer = rows.findLast(row => row.kind === 'answer')
-  return answer?.kind === 'answer' ? answer.text : undefined
 }
 
 export function aboutOf(quote: string, columns: number): string {
@@ -233,13 +250,74 @@ export function withToolState(
   )
 }
 
-export function blockQuoteOf(text: string): string {
-  const quoted = text
+function quotedOf(text: string): string {
+  return text
     .trimEnd()
     .split('\n')
     .map(line => (line === '' ? '>' : `> ${line}`))
     .join('\n')
-  return `${quoted}\n\n`
+}
+
+export function sideTurnsOf(rows: readonly Row[]): readonly SideTurn[] {
+  const turns: { question: string; answers: string[] }[] = []
+  for (const row of rows) {
+    if (row.kind === 'you') {
+      turns.push({ question: row.text, answers: [] })
+    } else if (row.kind === 'answer') {
+      turns.at(-1)?.answers.push(row.text)
+    }
+  }
+  return turns
+    .filter(turn => turn.answers.length > 0)
+    .map(turn => ({
+      question: turn.question,
+      answer: turn.answers.join('\n\n'),
+    }))
+}
+
+export function handBackAboutOf(
+  quote: string,
+  lastAnswer: string | undefined,
+): About {
+  const text = quote.trim()
+  if (text === '') {
+    return { kind: 'none' }
+  }
+  return text === lastAnswer?.trim()
+    ? { kind: 'last answer' }
+    : { kind: 'text', text }
+}
+
+function aboutPartOf(about: About): readonly string[] {
+  if (about.kind === 'none') {
+    return []
+  }
+  return about.kind === 'last answer'
+    ? ['**About:** your last answer.']
+    : [`**About:**\n${quotedOf(about.text)}`]
+}
+
+function framedOf(lead: string, parts: readonly string[]): string {
+  return `${lead}\n\n${quotedOf(parts.join('\n\n'))}\n\n`
+}
+
+export function handBackOf(
+  form: HandBackForm,
+  about: About,
+  turns: readonly SideTurn[],
+): string {
+  const sent = form === 'thread' ? turns : turns.slice(-1)
+  return framedOf(THREAD_LEAD, [
+    ...aboutPartOf(about),
+    ...sent.flatMap(turn => [
+      `**I asked:** ${turn.question}`,
+      `**Side agent:** ${turn.answer}`,
+    ]),
+  ])
+}
+
+export function summaryHandBackOf(about: About, summary: string): string {
+  return framedOf(SUMMARY_LEAD, [...aboutPartOf(about), summary])
 }
 
 export function reasonOf(error: unknown, plugin: string): string {

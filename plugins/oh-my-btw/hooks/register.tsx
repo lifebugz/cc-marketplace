@@ -19,24 +19,27 @@ import type {
 } from '../types'
 import { fittedOf, itemsOf, toolTextOf } from './layout'
 import { cellsOf } from './markdown'
-import type { ToolUse } from './thread'
+import type { HandBackForm, ToolUse } from './thread'
 import {
   MAX_STEPS,
   NEEDS_A_TURN,
   STEP_CAP_NOTE,
+  SUMMARY_ASK,
   aboutOf,
-  blockQuoteOf,
   copyRowOf,
   emptyChat,
   failureOf,
   freshChat,
+  handBackAboutOf,
+  handBackOf,
   lastAnswerOf,
-  lastSideAnswerOf,
   noAnswerOf,
   questionTextOf,
   reasonOf,
   scratchSystemOf,
   setupOf,
+  sideTurnsOf,
+  summaryHandBackOf,
   textOf,
   toApi,
   toolLabelOf,
@@ -90,6 +93,22 @@ const RULE_ROWS = 1
 const FEWEST_THREAD_ROWS = 3
 const BOX_HAS_TEXT =
   'Your prompt box has text in it. Send or clear it, then try again.'
+const NO_SIDE_ANSWER = 'No side answer to bring back yet.'
+const SEND_AS_CHOICES: readonly {
+  readonly key: string
+  readonly label: string
+  readonly form: HandBackForm | 'summary'
+}[] = [
+  { key: 'send-thread', label: 'Thread', form: 'thread' },
+  { key: 'send-last', label: 'Last Q&A', form: 'last' },
+  { key: 'send-summary', label: 'Summary', form: 'summary' },
+]
+const SEND_AS_LABELS = [
+  'Send as:',
+  ...SEND_AS_CHOICES.map(choice => choice.label),
+  'Cancel',
+]
+const SUMMARIZING_LABELS = ['Summarizing…', 'Cancel']
 
 const chat = atom({ plugin: 'oh-my-btw', key: 'chat' } as const, emptyChat(0), {
   shape: 'chat-2',
@@ -107,6 +126,7 @@ let wheel = 0
 let pins = 0
 let isViewBroken = false
 let isViewShown = false
+let sendAs: 'closed' | 'open' | AbortController = 'closed'
 
 function defaultsOf(options: PluginOptions): Setup {
   return {
@@ -443,8 +463,16 @@ async function ask($: EngineInterface, question: string): Promise<void> {
   }
 }
 
+function closeSendAs(): void {
+  if (sendAs instanceof AbortController) {
+    sendAs.abort()
+  }
+  sendAs = 'closed'
+}
+
 async function startNew($: EngineInterface): Promise<void> {
   running?.abort()
+  closeSendAs()
   await update($, chat, freshChat)
   await backToBox($)
 }
@@ -530,25 +558,129 @@ function wrappedRowsOf(
   return rows
 }
 
-async function handBack($: EngineInterface): Promise<void> {
-  const side = lastSideAnswerOf((await read($, chat)).rows)
-  if (side === undefined) {
-    $.ui.toast('No side answer to bring back yet.', { timeoutMs: TOAST_MS })
-    return
+async function isBoxEmpty($: EngineInterface): Promise<boolean> {
+  if ((await $.prompt.read()).text.trim() === '') {
+    return true
   }
-  if ((await $.prompt.read()).text.trim() !== '') {
-    $.ui.toast(BOX_HAS_TEXT, { timeoutMs: TOAST_MS })
-    return
-  }
-  const filled = await $.prompt.fill({
-    text: blockQuoteOf(side),
-    mode: 'replace',
-  })
+  $.ui.toast(BOX_HAS_TEXT, { timeoutMs: TOAST_MS })
+  return false
+}
+
+async function fillBox($: EngineInterface, text: string): Promise<boolean> {
+  const filled = await $.prompt.fill({ text, mode: 'replace' })
   if (!filled.isFilled) {
     $.ui.toast(
       `Could not fill the prompt box (${filled.refusal ?? 'refused'})`,
       { timeoutMs: TOAST_MS },
     )
+  }
+  return filled.isFilled
+}
+
+async function toggleSendAs($: EngineInterface): Promise<void> {
+  if (sendAs !== 'closed') {
+    closeSendAs()
+  } else if (sideTurnsOf((await read($, chat)).rows).length === 0) {
+    $.ui.toast(NO_SIDE_ANSWER, { timeoutMs: TOAST_MS })
+    return
+  } else {
+    sendAs = 'open'
+  }
+  redraw($)
+  await backToBox($)
+}
+
+async function cancelSendAs($: EngineInterface): Promise<void> {
+  closeSendAs()
+  redraw($)
+  await backToBox($)
+}
+
+async function sendTurns(
+  $: EngineInterface,
+  form: HandBackForm,
+): Promise<void> {
+  const now = await read($, chat)
+  const turns = sideTurnsOf(now.rows)
+  if (turns.length === 0) {
+    $.ui.toast(NO_SIDE_ANSWER, { timeoutMs: TOAST_MS })
+    return
+  }
+  if (!(await isBoxEmpty($))) {
+    return
+  }
+  const about = handBackAboutOf(
+    now.quote,
+    lastAnswerOf(await $.session.messages()),
+  )
+  if (await fillBox($, handBackOf(form, about, turns))) {
+    sendAs = 'closed'
+    redraw($)
+  }
+}
+
+async function summaryOfChat(
+  $: EngineInterface,
+  now: Chat,
+  signal: AbortSignal,
+): Promise<string> {
+  const messages = withUserText(now.messages, SUMMARY_ASK)
+  const result =
+    setupOf(now, defaults).mode === 'whole'
+      ? await $.model.complete(
+          { from: {}, prompt: toApi(messages) },
+          { signal },
+        )
+      : await $.model.complete(await scratchRequestOf($, messages, []), {
+          signal,
+        })
+  if (!result.isAnswered) {
+    throw new Error(failureOf(result))
+  }
+  const text = textOf(result.content ?? [{ type: 'text', text: result.text }])
+  if (text === '') {
+    throw new Error('The model sent no summary.')
+  }
+  return text
+}
+
+async function sendSummary($: EngineInterface): Promise<void> {
+  if (sendAs instanceof AbortController || !(await isBoxEmpty($))) {
+    return
+  }
+  const now = await read($, chat)
+  if (sideTurnsOf(now.rows).length === 0) {
+    $.ui.toast(NO_SIDE_ANSWER, { timeoutMs: TOAST_MS })
+    return
+  }
+  const stop = new AbortController()
+  sendAs = stop
+  redraw($)
+  try {
+    const summary = await summaryOfChat($, now, stop.signal)
+    if (sendAs !== stop || (await read($, chat)).thread !== now.thread) {
+      return
+    }
+    sendAs = 'open'
+    if (!(await isBoxEmpty($))) {
+      return
+    }
+    const about = handBackAboutOf(
+      now.quote,
+      lastAnswerOf(await $.session.messages()),
+    )
+    if (await fillBox($, summaryHandBackOf(about, summary))) {
+      sendAs = 'closed'
+    }
+  } catch (error) {
+    if (sendAs === stop) {
+      sendAs = 'open'
+      $.ui.toast(`Could not summarize (${reasonOf(error, $.plugin.name)})`, {
+        timeoutMs: TOAST_MS,
+      })
+    }
+  } finally {
+    redraw($)
   }
 }
 
@@ -584,6 +716,7 @@ export const register: Register = (on, options) => {
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear' || e.reason === 'resume') {
       running?.abort()
+      closeSendAs()
       hasFinishedTurn = false
       await update($, chat, now => ({
         ...emptyChat(now.thread + 1),
@@ -639,6 +772,8 @@ export const register: Register = (on, options) => {
     const thread = fittedOf(now.rows, streamed, running !== undefined)
     const modeLabel = MODE_LABELS[setup.mode]
     const toolsLabel = now.isToolsOpen ? 'Tools ▴' : 'Tools'
+    const toMainLabel = sendAs === 'closed' ? 'To main' : 'To main ▴'
+    const isSummarizing = sendAs instanceof AbortController
     const footer = [
       running === undefined ? 'New' : 'Stop',
       '·',
@@ -646,7 +781,7 @@ export const register: Register = (on, options) => {
       '·',
       toolsLabel,
       '·',
-      'To main',
+      toMainLabel,
     ]
     const switches = [
       ...GROUPS.map(group => group.label),
@@ -656,6 +791,13 @@ export const register: Register = (on, options) => {
       HEADER_ROWS +
       INPUT_ROWS +
       wrappedRowsOf(footer, FOOTER_GAP, columns) +
+      (sendAs === 'closed'
+        ? 0
+        : wrappedRowsOf(
+            isSummarizing ? SUMMARIZING_LABELS : SEND_AS_LABELS,
+            TOOL_SWITCH_GAP,
+            columns,
+          )) +
       (now.isToolsOpen ? wrappedRowsOf(switches, TOOL_SWITCH_GAP, columns) : 0)
     const room = Math.max(
       FEWEST_THREAD_ROWS,
@@ -791,12 +933,40 @@ export const register: Register = (on, options) => {
             key="hand-back"
             plain
             onPress={async () => {
-              await handBack($)
+              await toggleSendAs($)
             }}
           >
-            To main
+            {toMainLabel}
           </Button>
         </Box>
+        {sendAs !== 'closed' && (
+          <Box flexDirection="row" flexWrap="wrap" columnGap={TOOL_SWITCH_GAP}>
+            <Text dimColor>{isSummarizing ? 'Summarizing…' : 'Send as:'}</Text>
+            {!isSummarizing &&
+              SEND_AS_CHOICES.map(choice => (
+                <Button
+                  key={choice.key}
+                  plain
+                  onPress={async () => {
+                    await (choice.form === 'summary'
+                      ? sendSummary($)
+                      : sendTurns($, choice.form))
+                  }}
+                >
+                  {choice.label}
+                </Button>
+              ))}
+            <Button
+              key="send-cancel"
+              plain
+              onPress={async () => {
+                await cancelSendAs($)
+              }}
+            >
+              Cancel
+            </Button>
+          </Box>
+        )}
         {now.isToolsOpen && (
           <Box flexDirection="row" flexWrap="wrap" columnGap={TOOL_SWITCH_GAP}>
             {GROUPS.map(group => (

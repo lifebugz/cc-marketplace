@@ -19,6 +19,8 @@ interface Stage {
   readonly turns?: number
   readonly box?: string
   readonly isToolHeld?: boolean
+  readonly isSummaryHeld?: boolean
+  readonly typedAfter?: { readonly requests: number; readonly text: string }
 }
 
 interface World {
@@ -154,10 +156,21 @@ function engine(on: On, stage: Stage = {}): World {
     world.toasts.push(e.text)
     return { value: undefined }
   })
-  on('model.complete', (_$, e) => {
+  on('model.complete', async (_$, e, next) => {
     const reply =
       replies[Math.min(world.requests.length, replies.length - 1)] ?? []
     world.requests.push(e)
+    if (stage.isSummaryHeld === true && world.requests.length > 1) {
+      arrive()
+      await new Promise<void>(resolve => {
+        next.signal.addEventListener('abort', () => {
+          resolve()
+        })
+      })
+      return {
+        value: { isAnswered: false, reason: 'aborted', usage: USAGE } as const,
+      }
+    }
     return { value: resultOf(reply) }
   })
   on('agent.call', async (_$, e, next) => {
@@ -173,7 +186,16 @@ function engine(on: On, stage: Stage = {}): World {
     }
     return { value: toolAnswerOf(e.tool) }
   })
-  on('prompt.read', () => ({ value: { text: stage.box ?? '', cursor: 0 } }))
+  on('prompt.read', () => ({
+    value: {
+      text:
+        stage.typedAfter !== undefined &&
+        world.requests.length >= stage.typedAfter.requests
+          ? stage.typedAfter.text
+          : (stage.box ?? ''),
+      cursor: 0,
+    },
+  }))
   on('prompt.fill', (_$, e) => {
     world.fills.push(e.text)
     return { isFilled: true, text: e.text, cursor: e.text.length }
@@ -661,15 +683,208 @@ describe('the pane', () => {
   })
 })
 
-describe('To main', () => {
-  test('quotes the last side answer into an empty prompt box', async ($, on) => {
-    const world = engine(on, { replies: [saying('It means\n\nno change.')] })
-    const ui = await opened($)
+describe('Chat in main session', () => {
+  const LEAD = 'Here is a side chat I had about part of this conversation:'
+  const SUMMARY = 'You asked why. It changes nothing.'
+  const TWO_TURNS = [saying('It means\n\nno change.'), saying('Line 3.')]
 
+  async function twoTurns(
+    $: Engine,
+  ): Promise<Mounted<'terminal' | 'desktop', 'Pane'>> {
+    const ui = await opened($)
+    await ui.input({ key: 'ask', text: 'Why?' })
+    await ui.input({ key: 'ask', text: 'Where?' })
+    await ui.press({ key: 'hand-back' })
+    return ui
+  }
+
+  test('To main opens the Send as row, and Thread fills the whole side chat', async ($, on) => {
+    const world = engine(on, { replies: TWO_TURNS })
+    const ui = await twoTurns($)
+
+    expect(world.fills).toEqual([])
+    await ui.press({ key: 'send-thread' })
+
+    expect(world.fills).toEqual([
+      [
+        LEAD,
+        '',
+        '> **About:** your last answer.',
+        '>',
+        '> **I asked:** Why?',
+        '>',
+        '> **Side agent:** It means',
+        '>',
+        '> no change.',
+        '>',
+        '> **I asked:** Where?',
+        '>',
+        '> **Side agent:** Line 3.',
+        '',
+        '',
+      ].join('\n'),
+    ])
+    expect(
+      await ui.find({ type: 'Button', key: 'send-thread' }),
+    ).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('Last Q&A fills only the last question and its answer', async ($, on) => {
+    const world = engine(on, { replies: TWO_TURNS, selection: SELECTED })
+    const ui = await twoTurns($)
+
+    await ui.press({ key: 'send-last' })
+
+    expect(world.fills).toEqual([
+      [
+        LEAD,
+        '',
+        '> **About:**',
+        `> > ${SELECTED}`,
+        '>',
+        '> **I asked:** Where?',
+        '>',
+        '> **Side agent:** Line 3.',
+        '',
+        '',
+      ].join('\n'),
+    ])
+    await ui.unmount()
+  })
+
+  test('Summary in whole conversation asks from the main chat and fills the summary', async ($, on) => {
+    const world = engine(on, { replies: [...TWO_TURNS, saying(SUMMARY)] })
+    const ui = await twoTurns($)
+
+    await ui.press({ key: 'send-summary' })
+
+    const request = world.requests[2]
+    expect(request?.from).toEqual({})
+    expect(textsOf(messagesOf(request).at(-1))).toContain(
+      'Write a short summary of this side chat',
+    )
+    expect(world.fills).toEqual([
+      [
+        'Here is a summary of a side chat I had about part of this conversation:',
+        '',
+        '> **About:** your last answer.',
+        '>',
+        `> ${SUMMARY}`,
+        '',
+        '',
+      ].join('\n'),
+    ])
+    expect(world.requests).toHaveLength(3)
+    await ui.unmount()
+  })
+
+  test(
+    'Summary from scratch sends the side thread alone, with no tools',
+    { options: { mode: 'from scratch' } },
+    async ($, on) => {
+      const world = engine(on, { replies: [...TWO_TURNS, saying(SUMMARY)] })
+      const ui = await twoTurns($)
+
+      await ui.press({ key: 'send-summary' })
+
+      const request = world.requests[2]
+      expect(request?.from).toBeUndefined()
+      expect(request?.system).toContain('Working directory: /work')
+      expect(request?.tools).toBeUndefined()
+      expect(world.requests[1]?.tools?.length).toBeGreaterThan(0)
+      expect(messagesOf(request)).toHaveLength(5)
+      expect(world.fills.at(0)).toContain(`> ${SUMMARY}`)
+      await ui.unmount()
+    },
+  )
+
+  test('fills nothing when the box gets text while the summary runs', async ($, on) => {
+    const world = engine(on, {
+      replies: [...TWO_TURNS, saying(SUMMARY)],
+      typedAfter: { requests: 3, text: 'my draft' },
+    })
+    const ui = await twoTurns($)
+
+    await ui.press({ key: 'send-summary' })
+
+    expect(world.fills).toEqual([])
+    expect(world.toasts).toEqual([
+      'Your prompt box has text in it. Send or clear it, then try again.',
+    ])
+    expect(await ui.find({ type: 'Button', key: 'send-summary' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('a failed summary says why and fills nothing', async ($, on) => {
+    const world = engine(on, { replies: [...TWO_TURNS, []] })
+    const ui = await twoTurns($)
+
+    await ui.press({ key: 'send-summary' })
+
+    expect(world.fills).toEqual([])
+    expect(world.toasts).toEqual([
+      'Could not summarize (The model sent no summary.)',
+    ])
+    await ui.unmount()
+  })
+
+  test('Cancel stops a running summary and closes the row', async ($, on) => {
+    const world = engine(on, { replies: TWO_TURNS, isSummaryHeld: true })
+    const ui = await opened($)
     await ui.input({ key: 'ask', text: 'Why?' })
     await ui.press({ key: 'hand-back' })
 
-    expect(world.fills).toEqual(['> It means\n>\n> no change.\n\n'])
+    const summarizing = ui.press({ key: 'send-summary' })
+    await world.arrived
+    expect(
+      await ui.find({ type: 'Button', key: 'send-thread' }),
+    ).toBeUndefined()
+    await ui.press({ key: 'send-cancel' })
+    await summarizing
+
+    expect(world.fills).toEqual([])
+    expect(world.toasts).toEqual([])
+    expect(
+      await ui.find({ type: 'Button', key: 'send-cancel' }),
+    ).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('New drops a running summary', async ($, on) => {
+    const world = engine(on, { replies: TWO_TURNS, isSummaryHeld: true })
+    const ui = await opened($)
+    await ui.input({ key: 'ask', text: 'Why?' })
+    await ui.press({ key: 'hand-back' })
+
+    const summarizing = ui.press({ key: 'send-summary' })
+    await world.arrived
+    await ui.press({ key: 'new' })
+    await summarizing
+
+    expect(world.fills).toEqual([])
+    expect(world.toasts).toEqual([])
+    expect(
+      await ui.find({ type: 'Button', key: 'send-cancel' }),
+    ).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('Cancel and a second To main close the row', async ($, on) => {
+    const world = engine(on, { replies: TWO_TURNS })
+    const ui = await twoTurns($)
+
+    await ui.press({ key: 'send-cancel' })
+    expect(
+      await ui.find({ type: 'Button', key: 'send-thread' }),
+    ).toBeUndefined()
+    await ui.press({ key: 'hand-back' })
+    await ui.press({ key: 'hand-back' })
+    expect(
+      await ui.find({ type: 'Button', key: 'send-thread' }),
+    ).toBeUndefined()
+
+    expect(world.fills).toEqual([])
     await ui.unmount()
   })
 
@@ -679,15 +894,17 @@ describe('To main', () => {
 
     await ui.input({ key: 'ask', text: 'Why?' })
     await ui.press({ key: 'hand-back' })
+    await ui.press({ key: 'send-thread' })
 
     expect(world.fills).toEqual([])
     expect(world.toasts).toEqual([
       'Your prompt box has text in it. Send or clear it, then try again.',
     ])
+    expect(await ui.find({ type: 'Button', key: 'send-thread' })).toBeDefined()
     await ui.unmount()
   })
 
-  test('says so when there is no side answer yet', async ($, on) => {
+  test('says so when there is no side answer yet, and opens no row', async ($, on) => {
     const world = engine(on)
     const ui = await opened($)
 
@@ -695,6 +912,9 @@ describe('To main', () => {
 
     expect(world.fills).toEqual([])
     expect(world.toasts).toEqual(['No side answer to bring back yet.'])
+    expect(
+      await ui.find({ type: 'Button', key: 'send-thread' }),
+    ).toBeUndefined()
     await ui.unmount()
   })
 })
