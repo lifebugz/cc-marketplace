@@ -63,7 +63,6 @@ function engine(on: On, conversation: readonly Said[]): World {
   }
   on('command.register', () => ({ value: { command: 'jump' } }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
-  on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('turn.complete', (_$, e) => ({ text: e.answer }))
   on('session.messages', (_$, e) => {
     world.reads.push(e.after === undefined ? 'newest' : `after ${e.after}`)
@@ -116,6 +115,33 @@ async function list($: Engine): Promise<Mounted<'terminal', 'Pane'>> {
       view: {},
     },
   })
+}
+
+async function row(
+  $: Engine,
+  requestId: string,
+  surface: 'terminal' | 'desktop' | 'vscode' = 'terminal',
+  isFullscreen = true,
+): Promise<Mounted<typeof surface, 'AssistantMessage'>> {
+  return $.ui.mount({
+    plugin: 'jump',
+    surface,
+    component: 'AssistantMessage',
+    requestId,
+    props: { text: 'text', isFirstOfReply: true },
+    viewport: { columns: 120, rows: 40, isFullscreen },
+  })
+}
+
+async function barUnder($: Engine, requestId: string): Promise<string> {
+  const ui = await row($, requestId)
+  const parts = await Promise.all([
+    ui.find({ key: `${requestId}:previous` }),
+    ui.find({ type: 'Text' }),
+    ui.find({ key: `${requestId}:next` }),
+  ])
+  await ui.unmount()
+  return parts.flatMap(part => part?.text ?? []).join('  ')
 }
 
 async function labels($: Engine): Promise<(string | undefined)[]> {
@@ -246,20 +272,70 @@ describe('the list follows the conversation', () => {
     expect(world.reads).toEqual(['newest', 'after a3', 'newest'])
     expect(await labels($)).toEqual(['1. The cause', '2. Added login.test.ts.'])
   })
+})
 
-  test('/clear empties it', async ($, on) => {
+describe('the bar', () => {
+  test('counts every text block, whatever Stop at says', async ($, on) => {
+    engine(on, BUG_HUNT)
+    await start($)
+
+    expect(await barUnder($, 'a1')).toBe('1 / 3  ▶')
+    expect(await barUnder($, 'a2')).toBe('◀  2 / 3  ▶')
+    expect(await barUnder($, 'a3')).toBe('◀  3 / 3')
+  })
+
+  test('VS Code and the desktop app draw the row alone', async ($, on) => {
+    engine(on, BUG_HUNT)
+    await start($)
+
+    for (const surface of ['desktop', 'vscode'] as const) {
+      const ui = await row($, 'a2', surface)
+      expect(await ui.drawn()).toMatchObject({ type: 'engine' })
+      await ui.unmount()
+    }
+  })
+
+  test('the classic view draws the row alone', async ($, on) => {
+    engine(on, BUG_HUNT)
+    await start($)
+    const ui = await row($, 'a2', 'terminal', false)
+
+    expect(await ui.drawn()).toMatchObject({ type: 'engine' })
+    await ui.unmount()
+  })
+
+  test('an arrow that cannot scroll says why', async ($, on) => {
     const world = engine(on, BUG_HUNT)
     await start($)
-    world.conversation = []
+    const ui = await row($, 'a2')
 
-    await $.session.end({
-      reason: 'clear',
-      sessionId: 'old',
-      resume: { id: 'old' },
-    })
+    await ui.press({ key: 'a2:previous' })
 
-    expect(await labels($)).toEqual([])
-    expect(await $.command.run(TYPED)).toEqual({})
-    expect(world.toasts).toEqual(['No responses yet.'])
+    expect(world.toasts).toEqual([
+      'Could not go to that response (no implementation for ui.scroll)',
+    ])
+    await ui.unmount()
+  })
+
+  test('a block the list does not know yet is read on once', async ($, on) => {
+    const world = engine(on, BUG_HUNT)
+    await start($)
+    world.conversation = [...BUG_HUNT, ...NEXT_TURN]
+
+    expect(await barUnder($, 'a4')).toBe('◀  4 / 4')
+    expect(await barUnder($, 'a3')).toBe('◀  3 / 4  ▶')
+    expect(world.reads).toEqual(['newest', 'after a3'])
+  })
+
+  test('a row the list never gets is drawn alone, read on once', async ($, on) => {
+    const world = engine(on, BUG_HUNT)
+    await start($)
+
+    for (let drawn = 0; drawn < 2; drawn += 1) {
+      const ui = await row($, 'elsewhere')
+      expect(await ui.drawn()).toMatchObject({ type: 'engine' })
+      await ui.unmount()
+    }
+    expect(world.reads).toEqual(['newest', 'after a3'])
   })
 })

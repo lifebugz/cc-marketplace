@@ -123,15 +123,26 @@ export function stopsOf(rows: readonly Row[], stopAt: StopAt): Stop[] {
   return stops
 }
 
-export function besideOf(
+export interface Bar {
+  readonly index: number
+  readonly total: number
+  readonly previous: Stop | undefined
+  readonly next: Stop | undefined
+}
+
+export function barOf(
   stops: readonly Stop[],
   id: string | undefined,
-  direction: Direction,
-): Stop | undefined {
+): Bar | undefined {
   const index = stops.findIndex(stop => stop.id === id)
   return index === -1
     ? undefined
-    : stops[index + (direction === 'next' ? 1 : -1)]
+    : {
+        index,
+        total: stops.length,
+        previous: stops[index - 1],
+        next: stops[index + 1],
+      }
 }
 
 export function sightingAtTop(

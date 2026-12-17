@@ -1,6 +1,7 @@
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
 import type {
+  Bar,
   Direction,
   Jump,
   Row,
@@ -10,7 +11,7 @@ import type {
   StopAt,
 } from './responses'
 import {
-  besideOf,
+  barOf,
   joined,
   jumpAfter,
   rowOf,
@@ -24,12 +25,18 @@ const PANE = 'jump'
 const NEWEST_ROWS = 4096
 const TOAST_MS = 6000
 const NO_SCROLLING_VIEW = 'transcript not scrollable here'
+const ARROWS: Readonly<Record<Direction, string>> = {
+  previous: '◀',
+  next: '▶',
+}
 
 type Step = 'stop' | 'bottom' | 'none' | { readonly deny: string }
 
 let stopAt: StopAt = 'final'
 let rows: Row[] | undefined
 let stops: readonly Stop[] = []
+let blocks: readonly Stop[] = []
+const readFor = new Set<string>()
 let bottomSeenAt: number | undefined
 let jumped: Jump | undefined
 let listFocus: string | undefined
@@ -42,6 +49,8 @@ function stopAtOf(options: PluginOptions): StopAt {
 function forget(): void {
   rows = undefined
   stops = []
+  blocks = []
+  readFor.clear()
   jumped = undefined
   sightings.clear()
 }
@@ -49,6 +58,7 @@ function forget(): void {
 function keep($: EngineInterface, read: readonly Row[]): void {
   rows = joined(rows ?? [], read)
   stops = stopsOf(rows, stopAt)
+  blocks = stopsOf(rows, 'every')
   $.ui.invalidate('ui.render')
 }
 
@@ -160,6 +170,19 @@ async function pick($: EngineInterface, stop: Stop): Promise<void> {
   }
 }
 
+async function barFor(
+  $: EngineInterface,
+  id: string,
+): Promise<Bar | undefined> {
+  const known = barOf(blocks, id)
+  if (known !== undefined || readFor.has(id)) {
+    return known
+  }
+  readFor.add(id)
+  await extend($)
+  return barOf(blocks, id)
+}
+
 function see(id: string, shown: ShownRows | null): void {
   const at = Date.now()
   const sighting = sightingOf(sightings.get(id), shown, at)
@@ -191,11 +214,13 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('session.end', async (_$, e, next) => {
-    if (e.reason === 'clear' || e.reason === 'resume') {
+  on('session.load', async ($, e, next) => {
+    const loaded = await next(e)
+    if (loaded.id !== undefined) {
       forget()
+      $.ui.invalidate('ui.render')
     }
-    return next(e)
+    return loaded
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -205,11 +230,45 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('ui.render', { component: 'AssistantMessage' }, async (_$, e, next) => {
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.props.onScreen !== undefined) {
       see(e.requestId, e.props.onScreen)
     }
-    return next(e)
+    if (e.surface !== 'terminal' || e.viewport?.isFullscreen !== true) {
+      return next(e)
+    }
+    const bar = await barFor($, e.requestId)
+    if (bar === undefined) {
+      return next(e)
+    }
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const arrow = (direction: Direction): JSX.Element | null => {
+      const stop = bar[direction]
+      return stop === undefined ? null : (
+        <Button
+          key={`${e.requestId}:${direction}`}
+          plain
+          dimColor
+          onPress={async () => {
+            await pick($, stop)
+          }}
+        >
+          {ARROWS[direction]}
+        </Button>
+      )
+    }
+    return (
+      <Box flexDirection="column">
+        {await next(e)}
+        <Box paddingLeft={2} gap={2}>
+          {arrow('previous')}
+          <Text
+            dimColor
+          >{`${String(bar.index + 1)} / ${String(bar.total)}`}</Text>
+          {arrow('next')}
+        </Box>
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async (_$, e, next) => {
@@ -237,7 +296,7 @@ export const register: Register = (on, options) => {
       const hasModifier = e.ctrl === true || e.shift === true || e.meta === true
       const beside = hasModifier
         ? undefined
-        : besideOf(stops, listFocus, directionOf(e.key))
+        : barOf(stops, listFocus)?.[directionOf(e.key)]
       if (beside === undefined) {
         return next(e)
       }
