@@ -1,4 +1,4 @@
-import type { EngineInterface, PluginOptions, Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 import type {
   Bar,
@@ -8,15 +8,14 @@ import type {
   ShownRows,
   Sighting,
   Stop,
-  StopAt,
 } from './responses'
 import {
   barOf,
   joined,
   jumpAfter,
   rowOf,
-  sightingAtTop,
   sightingOf,
+  sightingsAfterJump,
   stopsOf,
   targetOf,
 } from './responses'
@@ -32,24 +31,17 @@ const ARROWS: Readonly<Record<Direction, string>> = {
 
 type Step = 'stop' | 'bottom' | 'none' | { readonly deny: string }
 
-let stopAt: StopAt = 'final'
 let rows: Row[] | undefined
 let stops: readonly Stop[] = []
-let blocks: readonly Stop[] = []
 const readFor = new Set<string>()
 let bottomSeenAt: number | undefined
 let jumped: Jump | undefined
 let listFocus: string | undefined
 const sightings = new Map<string, Sighting>()
 
-function stopAtOf(options: PluginOptions): StopAt {
-  return options['stopAt'] === 'every' ? 'every' : 'final'
-}
-
 function forget(): void {
   rows = undefined
   stops = []
-  blocks = []
   readFor.clear()
   jumped = undefined
   sightings.clear()
@@ -57,8 +49,7 @@ function forget(): void {
 
 function keep($: EngineInterface, read: readonly Row[]): void {
   rows = joined(rows ?? [], read)
-  stops = stopsOf(rows, stopAt)
-  blocks = stopsOf(rows, 'every')
+  stops = stopsOf(rows)
   $.ui.invalidate('ui.render')
 }
 
@@ -109,7 +100,14 @@ async function reveal(
   const deny = await scrollTo($, stop.id)
   if (deny === undefined) {
     jumped = { id: stop.id, at: Date.now() }
-    sightings.set(stop.id, sightingAtTop(sightings.get(stop.id), jumped.at))
+    for (const [id, sighting] of sightingsAfterJump(
+      stops,
+      sightings,
+      stop.id,
+      jumped.at,
+    )) {
+      sightings.set(id, sighting)
+    }
   }
   return deny
 }
@@ -174,13 +172,13 @@ async function barFor(
   $: EngineInterface,
   id: string,
 ): Promise<Bar | undefined> {
-  const known = barOf(blocks, id)
+  const known = barOf(stops, id)
   if (known !== undefined || readFor.has(id)) {
     return known
   }
   readFor.add(id)
   await extend($)
-  return barOf(blocks, id)
+  return barOf(stops, id)
 }
 
 function see(id: string, shown: ShownRows | null): void {
@@ -201,9 +199,7 @@ function labelOf(stop: Stop, index: number, columns: number): string {
   return label.length > columns ? `${label.slice(0, columns - 1)}…` : label
 }
 
-export const register: Register = (on, options) => {
-  stopAt = stopAtOf(options)
-
+export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'jump',

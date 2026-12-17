@@ -1,4 +1,4 @@
-// Written by Claude Code 2.1.351.
+// Written by Claude Code 2.1.352.
 // Claude Code function hooks: the plugin API's TypeScript declarations.
 //
 // The engine writes this file each time it loads a mod from a folder the
@@ -6529,18 +6529,19 @@ declare module 'claude-code' {
        */
       'vcs.detect': VcsDetectInput;
       /**
-       * Fires when a mod asks what changed in a working copy, as `/diff` does
-       * where `vcs.detect` names a system other than Git; match it on `vcs`.
+       * Fires when a mod asks what changed in a working copy, as `/diff` does of
+       * any but the Git repository the session started in; match it on `vcs`.
        *
        * Core answers `git`. To any other system it answers `{ unknown: null }`,
        * and `/diff` then looks for Git; a hook's own reason shows instead. An
        * answer may cost a server call. A hook that fails passes it through. Not
        * raised where the session's files are on another machine.
        *
-       * Core gives a reason past 500 files and cuts a patch at 400 lines. Outside
-       * the session's own trusted checkout it gives one under the sandbox, in a
-       * linked worktree, and where a repository's settings could run a program.
-       * In that checkout, it gives one when it can't switch off its filter drivers.
+       * Core gives a reason past 500 files and cuts a patch at 400 lines. In a
+       * repository the person hasn't trusted, and headless in any but the session's
+       * own, it gives one under the sandbox, in a linked worktree, and where the
+       * repository's settings could run a program. In any other repository, it
+       * gives one when it can't switch off that repository's filter drivers.
        * It gives one to a caller a managed rule keeps from running `git diff`,
        * and leaves out a file the caller couldn't find through `$.fs.list`.
        *
