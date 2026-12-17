@@ -1,0 +1,126 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import { quoteFor } from '../hooks/format'
+
+const EMPTY_BOX = { text: '', cursor: 0 }
+
+describe('quoteFor', () => {
+  test('quotes one line and leaves a blank line after it', () => {
+    expect(quoteFor('Use a lock file.', EMPTY_BOX)).toBe(
+      '> Use a lock file.\n\n',
+    )
+  })
+
+  test('quotes every line of a selection', () => {
+    expect(quoteFor('First step\nSecond step', EMPTY_BOX)).toBe(
+      '> First step\n> Second step\n\n',
+    )
+  })
+
+  test('keeps a blank line inside as a bare quote mark', () => {
+    expect(quoteFor('Para one\n\nPara two', EMPTY_BOX)).toBe(
+      '> Para one\n>\n> Para two\n\n',
+    )
+  })
+
+  test('drops blank lines at both ends and spaces at line ends', () => {
+    expect(quoteFor('\n  \nKeep this   \n\n', EMPTY_BOX)).toBe(
+      '> Keep this\n\n',
+    )
+  })
+
+  test('keeps the indent at the start of a line', () => {
+    expect(quoteFor('  indented code', EMPTY_BOX)).toBe('>   indented code\n\n')
+  })
+
+  test('starts a new line when the cursor is in the middle of one', () => {
+    expect(quoteFor('quoted', { text: 'abc', cursor: 1 })).toBe(
+      '\n> quoted\n\n',
+    )
+  })
+
+  test('starts on the same line when the cursor is at a line start', () => {
+    expect(quoteFor('quoted', { text: 'abc\ndef', cursor: 4 })).toBe(
+      '> quoted\n\n',
+    )
+  })
+
+  test('gives nothing for a selection of only spaces and line ends', () => {
+    expect(quoteFor(' \n\t\n ', EMPTY_BOX)).toBe('')
+  })
+
+  test('turns CRLF line ends into plain line ends', () => {
+    expect(quoteFor('one\r\ntwo\r\n', EMPTY_BOX)).toBe('> one\n> two\n\n')
+  })
+
+  test('drops the frame drawn around an answer', () => {
+    const selected = [
+      '• DELTA one        │',
+      '│ • ECHO two       │',
+      '│ • FOXTROT three',
+    ].join('\n')
+    expect(quoteFor(selected, EMPTY_BOX)).toBe(
+      '> • DELTA one\n> • ECHO two\n> • FOXTROT three\n\n',
+    )
+  })
+
+  test('keeps a table inside the frame whole', () => {
+    const selected = [
+      '│ Name    │ Code │    │',
+      '│ ╞═════════╪══════╡    │',
+      '│ │ alpha   │ 1    │    │',
+      '│ │ bravo   │ 2    │',
+    ].join('\n')
+    expect(quoteFor(selected, EMPTY_BOX)).toBe(
+      [
+        '> │ Name    │ Code │',
+        '> ╞═════════╪══════╡',
+        '> │ alpha   │ 1    │',
+        '> │ bravo   │ 2    │',
+        '',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('drops the frame from rows selected edge to edge', () => {
+    const selected = [
+      '│ first line      │',
+      '│                 │',
+      '│ second line     │',
+    ].join('\n')
+    expect(quoteFor(selected, EMPTY_BOX)).toBe(
+      '> first line\n>\n> second line\n\n',
+    )
+  })
+
+  test("drops the frame's top and bottom edges", () => {
+    const selected = [
+      '────────╮',
+      '│ inside one  │',
+      '│ inside two  │',
+      '╰─────────────╯',
+    ].join('\n')
+    expect(quoteFor(selected, EMPTY_BOX)).toBe('> inside one\n> inside two\n\n')
+  })
+
+  test('keeps the borders of a table with no frame', () => {
+    const selected = [
+      '│  Name   │ Code │',
+      '├─────────┼──────┤',
+      '│ alpha   │ 1    │',
+    ].join('\n')
+    expect(quoteFor(selected, EMPTY_BOX)).toBe(
+      '> │  Name   │ Code │\n> ├─────────┼──────┤\n> │ alpha   │ 1    │\n\n',
+    )
+  })
+
+  test('keeps a lone line as it was selected', () => {
+    expect(quoteFor('│ a │ b │', EMPTY_BOX)).toBe('> │ a │ b │\n\n')
+  })
+
+  test('drops the frame when the drag ends on its bottom edge', () => {
+    const selected = ['FOXTROT three   │', '╰─────────────╯'].join('\n')
+    expect(quoteFor(selected, EMPTY_BOX)).toBe('> FOXTROT three\n\n')
+  })
+})
