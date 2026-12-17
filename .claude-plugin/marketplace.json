@@ -106,6 +106,15 @@
       "category": "productivity"
     },
     {
+      "name": "quote",
+      "source": "./plugins/quote",
+      "description": "Option+' puts the text you selected in the chat into the prompt box as a markdown quote, at the cursor. Terminal fullscreen only. Adds nothing to what Claude reads.",
+      "author": {
+        "name": "lifebugz"
+      },
+      "category": "productivity"
+    },
+    {
       "name": "terraform-lsp",
       "source": "./plugins/terraform-lsp",
       "category": "development"
