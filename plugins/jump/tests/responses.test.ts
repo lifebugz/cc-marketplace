@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import type { Message, Sighting, Stop, View } from '../hooks/responses'
 import {
-  besideOf,
+  barOf,
   firstLineOf,
   jumpAfter,
   rowOf,
@@ -120,16 +120,21 @@ describe('what the screen reports become', () => {
   })
 })
 
-describe('the list', () => {
-  test('the arrows step to the row beside the focused one', () => {
-    expect(besideOf(STOPS, 'b', 'previous')).toEqual(STOPS[0])
-    expect(besideOf(STOPS, 'b', 'next')).toEqual(STOPS[2])
+describe('the row beside one', () => {
+  test('has the rows before and after it, its place and the count', () => {
+    expect(barOf(STOPS, 'b')).toEqual({
+      index: 1,
+      total: 4,
+      previous: STOPS[0],
+      next: STOPS[2],
+    })
   })
 
-  test('there is no row past either end, or beside an unknown one', () => {
-    expect(besideOf(STOPS, 'a', 'previous')).toBeUndefined()
-    expect(besideOf(STOPS, 'd', 'next')).toBeUndefined()
-    expect(besideOf(STOPS, undefined, 'next')).toBeUndefined()
+  test('there is no row past either end, and no bar of an unknown one', () => {
+    expect(barOf(STOPS, 'a')?.previous).toBeUndefined()
+    expect(barOf(STOPS, 'd')?.next).toBeUndefined()
+    expect(barOf(STOPS, undefined)).toBeUndefined()
+    expect(barOf(STOPS, 'z')).toBeUndefined()
   })
 })
 
