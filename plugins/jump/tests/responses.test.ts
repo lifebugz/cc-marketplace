@@ -8,6 +8,7 @@ import {
   rowOf,
   sightingAtTop,
   sightingOf,
+  sightingsAfterJump,
   stopsOf,
   targetOf,
 } from '../hooks/responses'
@@ -62,32 +63,24 @@ function view(
 }
 
 describe('the stops of a conversation', () => {
-  test('final keeps the last text of each turn', () => {
-    expect(stopsOf(TURNS.map(rowOf), 'final')).toEqual([
+  test('each text block is a stop, and no row without text', () => {
+    expect(stopsOf(TURNS.map(rowOf))).toEqual([
+      { id: 'a1', firstLine: 'I will read the log first.' },
       { id: 'a2', firstLine: 'The cause' },
       { id: 'a3', firstLine: 'Fixed' },
-    ])
-  })
-
-  test('every keeps each text block, and no row without text', () => {
-    expect(stopsOf(TURNS.map(rowOf), 'every').map(stop => stop.id)).toEqual([
-      'a1',
-      'a2',
-      'a3',
     ])
   })
 
   test('a turn of tool calls alone has no stop', () => {
     const toolsOnly = TURNS.slice(6, 9)
 
-    expect(stopsOf(toolsOnly.map(rowOf), 'final')).toEqual([])
-    expect(stopsOf(toolsOnly.map(rowOf), 'every')).toEqual([])
+    expect(stopsOf(toolsOnly.map(rowOf))).toEqual([])
   })
 
   test('a row that has no id is no stop', () => {
     const rows = [rowOf({ role: 'assistant', text: 'Done.' })]
 
-    expect(stopsOf(rows, 'every')).toEqual([])
+    expect(stopsOf(rows)).toEqual([])
   })
 
   test('the first line skips blank lines and the markdown mark', () => {
@@ -189,14 +182,62 @@ describe('where a key goes', () => {
     })
   })
 
-  test('a jump ends when its response leaves the screen or loses its start', () => {
+  test('a jump ends when its response loses its start', () => {
     const jumped = { id: 'b', at: NOW }
 
-    expect(jumpAfter(jumped, 'b', null)).toBeUndefined()
     expect(
       jumpAfter(jumped, 'b', { first: 6, last: 26, of: 34 }),
     ).toBeUndefined()
+    expect(jumpAfter(jumped, 'b', null)).toBe(jumped)
     expect(jumpAfter(jumped, 'c', null)).toBe(jumped)
+  })
+
+  test('a response that blinks off the screen right after a jump keeps it', () => {
+    const back = { first: 0, last: 5, of: 6 }
+    const jumped = jumpAfter(
+      jumpAfter({ id: 'b', at: NOW }, 'b', null),
+      'b',
+      back,
+    )
+    const afterBlink = view({ b: shown(0, 5, 6, NOW + 140) }, { jumped })
+
+    expect(targetOf(STOPS, afterBlink, 'next')).toEqual({
+      kind: 'stop',
+      index: 2,
+    })
+  })
+
+  test('a jump puts the responses before it above the screen', () => {
+    const sightings = new Map([
+      ['a', sightingAtTop(undefined, NOW - 2_000)],
+      ['c', shown(0, 5, 6, NOW - 9_000)],
+    ])
+    for (const [id, sighting] of sightingsAfterJump(
+      STOPS,
+      sightings,
+      'b',
+      NOW,
+    )) {
+      sightings.set(id, sighting)
+    }
+    const afterJump = view(Object.fromEntries(sightings), {
+      jumped: { id: 'b', at: NOW },
+    })
+
+    expect(sightings.get('a')).toEqual({
+      kind: 'left',
+      at: NOW - 2_000,
+      side: 'above',
+    })
+    expect(sightings.get('c')).toEqual(shown(0, 5, 6, NOW - 9_000))
+    expect(targetOf(STOPS, afterJump, 'next')).toEqual({
+      kind: 'stop',
+      index: 2,
+    })
+    expect(targetOf(STOPS, afterJump, 'previous')).toEqual({
+      kind: 'stop',
+      index: 0,
+    })
   })
 
   test('in the middle of a response, previous is its own start', () => {

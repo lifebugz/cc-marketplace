@@ -1,5 +1,3 @@
-export type StopAt = 'final' | 'every'
-
 export type Direction = 'previous' | 'next'
 
 export interface Message {
@@ -101,26 +99,8 @@ function stopOf(row: Row): Stop | undefined {
     : { id: row.id, firstLine: row.firstLine }
 }
 
-export function stopsOf(rows: readonly Row[], stopAt: StopAt): Stop[] {
-  if (stopAt === 'every') {
-    return rows.flatMap(row => stopOf(row) ?? [])
-  }
-  const stops: Stop[] = []
-  let lastOfTurn: Stop | undefined
-  for (const row of rows) {
-    if (row.isPrompt) {
-      if (lastOfTurn !== undefined) {
-        stops.push(lastOfTurn)
-      }
-      lastOfTurn = undefined
-    } else {
-      lastOfTurn = stopOf(row) ?? lastOfTurn
-    }
-  }
-  if (lastOfTurn !== undefined) {
-    stops.push(lastOfTurn)
-  }
-  return stops
+export function stopsOf(rows: readonly Row[]): Stop[] {
+  return rows.flatMap(row => stopOf(row) ?? [])
 }
 
 export interface Bar {
@@ -157,6 +137,24 @@ export function sightingAtTop(
   }
 }
 
+export function sightingsAfterJump(
+  stops: readonly Stop[],
+  sightings: ReadonlyMap<string, Sighting>,
+  id: string,
+  at: number,
+): (readonly [string, Sighting])[] {
+  const index = stops.findIndex(stop => stop.id === id)
+  const aboveTheTop = stops
+    .slice(0, Math.max(index, 0))
+    .flatMap((stop): (readonly [string, Sighting])[] => {
+      const sighting = sightings.get(stop.id)
+      return sighting?.kind === 'shown'
+        ? [[stop.id, { kind: 'left', at: sighting.at, side: 'above' }]]
+        : []
+    })
+  return [...aboveTheTop, [id, sightingAtTop(sightings.get(id), at)]]
+}
+
 export function sightingOf(
   previous: Sighting | undefined,
   rows: ShownRows | null,
@@ -183,7 +181,7 @@ export function jumpAfter(
   rows: ShownRows | null,
 ): Jump | undefined {
   const hasLostItsStart =
-    rows === null || rows.first > BLANK_ROWS_ABOVE_A_MESSAGE
+    rows !== null && rows.first > BLANK_ROWS_ABOVE_A_MESSAGE
   return jumped?.id === id && hasLostItsStart ? undefined : jumped
 }
 

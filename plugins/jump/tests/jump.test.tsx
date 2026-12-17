@@ -152,29 +152,18 @@ async function labels($: Engine): Promise<(string | undefined)[]> {
 }
 
 describe('/jump', () => {
-  test('lists the last text of each turn and leaves no row', async ($, on) => {
+  test('lists every text block and leaves no row', async ($, on) => {
     const world = engine(on, BUG_HUNT)
     await start($)
 
     expect(await $.command.run(TYPED)).toEqual({})
     expect(world.opened).toEqual(['jump'])
-    expect(await labels($)).toEqual(['1. The cause', '2. Fixed in login.ts.'])
+    expect(await labels($)).toEqual([
+      '1. I will read the log first.',
+      '2. The cause',
+      '3. Fixed in login.ts.',
+    ])
   })
-
-  test(
-    'lists every text block when Stop at is every',
-    { options: { stopAt: 'every' } },
-    async ($, on) => {
-      engine(on, BUG_HUNT)
-      await start($)
-
-      expect(await labels($)).toEqual([
-        '1. I will read the log first.',
-        '2. The cause',
-        '3. Fixed in login.ts.',
-      ])
-    },
-  )
 
   test('starts on the newest response and cuts a long line', async ($, on) => {
     engine(on, [
@@ -187,6 +176,7 @@ describe('/jump', () => {
     const buttons = await ui.findAll({ type: 'Button' })
 
     expect(buttons.map(button => button.props['autoFocus'])).toEqual([
+      undefined,
       undefined,
       undefined,
       true,
@@ -229,9 +219,10 @@ describe('the list follows the conversation', () => {
 
     expect(world.reads).toEqual(['newest', 'after a3'])
     expect(await labels($)).toEqual([
-      '1. The cause',
-      '2. Fixed in login.ts.',
-      '3. Added login.test.ts.',
+      '1. I will read the log first.',
+      '2. The cause',
+      '3. Fixed in login.ts.',
+      '4. Added login.test.ts.',
     ])
   })
 
@@ -256,9 +247,10 @@ describe('the list follows the conversation', () => {
 
     expect(world.reads).toEqual(['newest', 'after a3', 'newest'])
     expect(await labels($)).toEqual([
-      '1. The cause',
-      '2. Fixed in login.ts.',
-      '3. Added login.test.ts.',
+      '1. I will read the log first.',
+      '2. The cause',
+      '3. Fixed in login.ts.',
+      '4. Added login.test.ts.',
     ])
   })
 
@@ -270,12 +262,16 @@ describe('the list follows the conversation', () => {
     await finishTurn($)
 
     expect(world.reads).toEqual(['newest', 'after a3', 'newest'])
-    expect(await labels($)).toEqual(['1. The cause', '2. Added login.test.ts.'])
+    expect(await labels($)).toEqual([
+      '1. I will read the log first.',
+      '2. The cause',
+      '3. Added login.test.ts.',
+    ])
   })
 })
 
 describe('the bar', () => {
-  test('counts every text block, whatever Stop at says', async ($, on) => {
+  test('counts every text block', async ($, on) => {
     engine(on, BUG_HUNT)
     await start($)
 
