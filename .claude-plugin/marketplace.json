@@ -56,6 +56,21 @@
       "homepage": "https://github.com/lifebugz/htl"
     },
     {
+      "name": "agent-bridge",
+      "description": "Lets any Claude Code session message any opencode session on the same computer, and the other way round: two tools on each side, and the agent replies only when a reply is needed.",
+      "author": {
+        "name": "lifebugz"
+      },
+      "category": "productivity",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/lifebugz/claude-opencode-bridge.git",
+        "path": "harnesses/claude-code",
+        "sha": "0fa241675c29428dd2744b330a048d61f4a41b9e"
+      },
+      "homepage": "https://github.com/lifebugz/claude-opencode-bridge"
+    },
+    {
       "name": "chrome-profile",
       "source": "./plugins/chrome-profile",
       "description": "Shows Claude which Chrome profile, Google account and computer each Claude in Chrome browser is, and blocks browsers that are not on this computer."
