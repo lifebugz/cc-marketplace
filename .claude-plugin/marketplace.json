@@ -66,7 +66,7 @@
         "source": "git-subdir",
         "url": "https://github.com/lifebugz/claude-opencode-bridge.git",
         "path": "harnesses/claude-code",
-        "sha": "0fa241675c29428dd2744b330a048d61f4a41b9e"
+        "sha": "fa9e9bad1bf7adb66856d6e7780c61a6c58a656b"
       },
       "homepage": "https://github.com/lifebugz/claude-opencode-bridge"
     },
