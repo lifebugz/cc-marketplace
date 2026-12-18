@@ -6,7 +6,6 @@ const FRAME_LEFT = /^│ ?/
 const FRAME_RIGHT = / *│$/
 const FRAME_CORNER = /[╭╮╰╯]/
 const FRAME_EDGE = /^[╭╰]?─*[╮╯]?$/
-const FULL_FRAME_EDGE = /^[╭╰]─*[╮╯]$/
 
 function quotedLine(line: string): string {
   return line === '' ? QUOTE_MARK : `${QUOTE_MARK} ${line}`
@@ -20,7 +19,10 @@ function isFrameEdge(line: string | undefined): line is string {
   return line !== undefined && FRAME_CORNER.test(line) && FRAME_EDGE.test(line)
 }
 
-function unframed(lines: readonly string[]): readonly string[] {
+function unframed(
+  lines: readonly string[],
+  columns: number | undefined,
+): readonly string[] {
   const start = isFrameEdge(lines[0]) ? 1 : 0
   const end =
     lines.length > start && isFrameEdge(lines.at(-1))
@@ -33,8 +35,9 @@ function unframed(lines: readonly string[]): readonly string[] {
   const startsWithSide = (index: number): boolean => index > 0 || hasTop
   const endsWithSide = (index: number): boolean =>
     index < lastIndex || hasBottom
+  const isFullRow = (line: string): boolean => line.length === columns
   const isFramed =
-    (inside.length > 1 || hasTop || hasBottom) &&
+    (inside.length > 1 || hasTop || hasBottom || inside.some(isFullRow)) &&
     inside.every(
       (line, index) =>
         (!startsWithSide(index) || line.startsWith(FRAME_SIDE)) &&
@@ -43,26 +46,26 @@ function unframed(lines: readonly string[]): readonly string[] {
   if (!isFramed) {
     return inside
   }
-  const rowWidth = Math.max(
-    ...inside.slice(1, -1).map(line => line.length),
-    ...[...lines.slice(0, start), ...lines.slice(end)]
-      .filter(edge => FULL_FRAME_EDGE.test(edge))
-      .map(edge => edge.length),
-  )
   return inside.map((line, index) => {
-    const isFullRow = line.length === rowWidth
     const left =
-      startsWithSide(index) || isFullRow ? line.replace(FRAME_LEFT, '') : line
-    return endsWithSide(index) || isFullRow
+      startsWithSide(index) || isFullRow(line)
+        ? line.replace(FRAME_LEFT, '')
+        : line
+    return endsWithSide(index) || isFullRow(line)
       ? left.replace(FRAME_RIGHT, '')
       : left
   })
 }
 
-export function quoteFor(selected: string, box: Readonly<PromptBox>): string {
-  const lines = unframed(selected.replaceAll('\r\n', '\n').split('\n')).map(
-    line => line.trimEnd(),
-  )
+export function quoteFor(
+  selected: string,
+  box: Readonly<PromptBox>,
+  columns: number | undefined,
+): string {
+  const lines = unframed(
+    selected.replaceAll('\r\n', '\n').split('\n'),
+    columns,
+  ).map(line => line.trimEnd())
   const first = lines.findIndex(line => line !== '')
   const last = lines.findLastIndex(line => line !== '')
   if (first === -1) {

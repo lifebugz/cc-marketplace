@@ -52,8 +52,8 @@ When there is nothing to quote, a toast in the top right corner says why:
   `macos-option-as-alt = true`. Without it, Option+' types `æ`.
 - A frame drawn around answers (some themes draw one) is left out of the
   quote: its `│` sides and its top and bottom edges. A table's own borders
-  stay. A selection of one line keeps every `│` in it, because one line
-  cannot show which `│` belongs to a frame.
+  stay. One line keeps every `│` in it, unless it spans the whole width of
+  the chat: then its outer `│` are the frame's.
 - Claude Code keeps the selection after you press a key, until you select
   again or send your next prompt. So Option+' right after a quote quotes the
   same text again.
