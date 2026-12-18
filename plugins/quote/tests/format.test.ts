@@ -131,6 +131,40 @@ describe('quoteFor', () => {
     expect(quoteFor(row, EMPTY_BOX, row.length)).toBe('> Shall I merge it?\n\n')
   })
 
+  test('drops the frame from a wrapped line dragged from the left edge', () => {
+    const selected = '│ • DELTA one wraps and then ECHO two ends mid-ro'
+    expect(quoteFor(selected, EMPTY_BOX, 20)).toBe(
+      '> • DELTA one wraps and then ECHO two ends mid-ro\n\n',
+    )
+  })
+
+  test('drops the frame from a wrapped line dragged to the right edge', () => {
+    const selected = 'one wraps and then ECHO two ends here.          │'
+    expect(quoteFor(selected, EMPTY_BOX, 20)).toBe(
+      '> one wraps and then ECHO two ends here.\n\n',
+    )
+  })
+
+  test('drops the frame from wrapped lines dragged from the left edge', () => {
+    const selected = [
+      '│ • DELTA one wraps and then ECHO two ends here.     │',
+      '│ • FOXTROT thr',
+    ].join('\n')
+    expect(quoteFor(selected, EMPTY_BOX, 20)).toBe(
+      '> • DELTA one wraps and then ECHO two ends here.\n> • FOXTROT thr\n\n',
+    )
+  })
+
+  test('keeps a one-row table that is not full width', () => {
+    expect(quoteFor('│ a │ b │', EMPTY_BOX, 20)).toBe('> │ a │ b │\n\n')
+  })
+
+  test('keeps a lone line of a tree drawing whole', () => {
+    expect(quoteFor('│   └── format.ts', EMPTY_BOX, 20)).toBe(
+      '> │   └── format.ts\n\n',
+    )
+  })
+
   test('drops the frame when the drag ends on its bottom edge', () => {
     const selected = ['FOXTROT three   │', '╰─────────────╯'].join('\n')
     expect(quoteFor(selected, EMPTY_BOX, 15)).toBe('> FOXTROT three\n\n')
