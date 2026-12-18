@@ -1,6 +1,6 @@
 {
   "name": "quote",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Option+' puts the text you selected in the chat into the prompt box as a markdown quote, at the cursor. Terminal fullscreen only. Adds nothing to what Claude reads.",
   "author": {
     "name": "lifebugz"

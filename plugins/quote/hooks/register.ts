@@ -13,11 +13,12 @@ const REFUSALS = {
 } as const
 
 let isFullscreen: boolean | undefined
+let columns: number | undefined
 
 async function quoteSelection($: EngineInterface): Promise<void> {
   const selected = await $.ui.selection()
   const box = await $.prompt.read()
-  const text = quoteFor(selected?.text ?? '', box)
+  const text = quoteFor(selected?.text ?? '', box, columns)
   if (text === '') {
     $.ui.toast(isFullscreen === false ? NOT_FULLSCREEN : NOTHING_SELECTED)
     return
@@ -45,6 +46,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'PromptHint' }, async (_$, e, next) => {
     if (e.surface === 'terminal') {
       isFullscreen = e.viewport?.isFullscreen
+      columns = e.viewport?.columns
     }
     return next(e)
   })
