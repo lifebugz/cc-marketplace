@@ -6,6 +6,7 @@ const FRAME_LEFT = /^│ ?/
 const FRAME_RIGHT = / *│$/
 const FRAME_CORNER = /[╭╮╰╯]/
 const FRAME_EDGE = /^[╭╰]?─*[╮╯]?$/
+const BOX_DRAWING = /[\u2500-\u257f]/
 
 function quotedLine(line: string): string {
   return line === '' ? QUOTE_MARK : `${QUOTE_MARK} ${line}`
@@ -17,6 +18,11 @@ function isAtLineStart(box: Readonly<PromptBox>): boolean {
 
 function isFrameEdge(line: string | undefined): line is string {
   return line !== undefined && FRAME_CORNER.test(line) && FRAME_EDGE.test(line)
+}
+
+function hasOnlyEdgeSides(line: string): boolean {
+  const middle = line.replace(FRAME_LEFT, '').replace(FRAME_RIGHT, '')
+  return middle !== line && !BOX_DRAWING.test(middle)
 }
 
 function unframed(
@@ -35,9 +41,10 @@ function unframed(
   const startsWithSide = (index: number): boolean => index > 0 || hasTop
   const endsWithSide = (index: number): boolean =>
     index < lastIndex || hasBottom
-  const isFullRow = (line: string): boolean => line.length === columns
+  const isFrameRow = (line: string): boolean =>
+    line.length === columns || hasOnlyEdgeSides(line)
   const isFramed =
-    (inside.length > 1 || hasTop || hasBottom || inside.some(isFullRow)) &&
+    (inside.length > 1 || hasTop || hasBottom || inside.some(isFrameRow)) &&
     inside.every(
       (line, index) =>
         (!startsWithSide(index) || line.startsWith(FRAME_SIDE)) &&
@@ -48,10 +55,10 @@ function unframed(
   }
   return inside.map((line, index) => {
     const left =
-      startsWithSide(index) || isFullRow(line)
+      startsWithSide(index) || isFrameRow(line)
         ? line.replace(FRAME_LEFT, '')
         : line
-    return endsWithSide(index) || isFullRow(line)
+    return endsWithSide(index) || isFrameRow(line)
       ? left.replace(FRAME_RIGHT, '')
       : left
   })

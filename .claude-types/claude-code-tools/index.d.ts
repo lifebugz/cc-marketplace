@@ -32,6 +32,8 @@ declare module 'claude-code' {
       asset?: boolean
       /** publish with `asset: true` only: several local image, video, PDF, font, stylesheet or script files in place of `file_path`, up to 25 in one call, all into the artifact that `url` names; one approval covers the call, and the result lists each file's id and url, or why it was not uploaded. A CSV, Markdown, JSON or plain-text file, a symbolic or hard link, and a file outside the working directory each go in a call of their own with `file_path`. */
       file_paths?: string[]
+      /** publish with `asset: true` only: set to "person" when the file, or every file in `file_paths`, is one the person attached or shared, even if you cut, converted or re-encoded it. Leave it out otherwise. */
+      origin?: "person"
       /** publish with `asset: true`, in place of `file_path`: the SOURCE artifact's claude.ai URL — one the person can open. */
       from_url?: string
       /** publish with `asset: true` and `from_url` only: 1–10 distinct asset ids from the source artifact (from a `scope: "assets"` listing of it, or an upload result). */
@@ -453,6 +455,7 @@ declare module 'claude-code' {
         protocols?: string[]
       }
     }
+    NoReplyNeeded: {}
     NotebookEdit: {
       /** The absolute path to the Jupyter notebook file to edit (must be absolute, not relative) */
       notebook_path: string
@@ -927,6 +930,25 @@ declare module 'claude-code' {
       /** Metadata keys to merge into the task. Set a key to null to delete it. */
       metadata?: {}
     }
+    ThreadsReadMessages: {
+      action: "new" | "list" | "search" | "read"
+      /** For search: regex pattern to match. Case does not matter. */
+      pattern?: string
+      /** For read: team:here, team:channel, team:channel/NAME or team:thread/ID. */
+      address?: string
+      /** How many results to skip. */
+      offset?: number
+      /** Most results to return. Defaults: list 200, others 50. */
+      limit?: number
+    }
+    ThreadsSendMessage: {
+      /** team:here, team:channel, team:channel/NAME or team:thread/ID. */
+      to: string
+      /** Markdown. */
+      message: string
+      /** True ends your turn, so make any other call before it or in the same response. Leave it out if you have work left. */
+      last_message?: boolean
+    }
     TodoWrite: {
       /** The updated todo list */
       todos: Array<{
@@ -1019,6 +1041,11 @@ declare module 'claude-code' {
       harnessTailCount?: number
       /** @internal The note that ends a web fetch agent's content when it saved no file, written for the model. A client may leave out a last block that equals it */
       savedFilesNote?: string
+      /** @internal How many addresses a web fetch agent tried, less known redirects, and how many of those failed */
+      pageCounts?: {
+        tried: number
+        missed: number
+      }
       /** @internal The run stopped at its turn limit */
       turnLimit?: {
         /** The limit the run stopped at */
@@ -1569,6 +1596,7 @@ declare module 'claude-code' {
         resolved_degraded?: boolean
         resolved_by_claude?: boolean
         claude_activated: boolean
+        claude_may_reply?: true
         activated_degraded?: boolean
         carried?: boolean
         anchor_path?: string
@@ -2485,6 +2513,7 @@ declare module 'claude-code' {
         resolved_degraded?: boolean
         resolved_by_claude?: boolean
         claude_activated: boolean
+        claude_may_reply?: true
         activated_degraded?: boolean
         carried?: boolean
         anchor_path?: string
@@ -3401,6 +3430,7 @@ declare module 'claude-code' {
         resolved_degraded?: boolean
         resolved_by_claude?: boolean
         claude_activated: boolean
+        claude_may_reply?: true
         activated_degraded?: boolean
         carried?: boolean
         anchor_path?: string
@@ -4317,6 +4347,7 @@ declare module 'claude-code' {
         resolved_degraded?: boolean
         resolved_by_claude?: boolean
         claude_activated: boolean
+        claude_may_reply?: true
         activated_degraded?: boolean
         carried?: boolean
         anchor_path?: string
@@ -5459,6 +5490,7 @@ declare module 'claude-code' {
       /** True when the monitor is stopped at its caller's final response (a synchronous subagent's), so no event can follow that. */
       endsWithFinalResponse?: true
     }
+    NoReplyNeeded: {}
     NotebookEdit: {
       /** The new source code that was written to the cell */
       new_source: string
@@ -5778,6 +5810,8 @@ declare module 'claude-code' {
         notification_id: string
         /** Server-attested source token: "github_webhook" | "trigger_fire" | "mcp_send_message" (open set; unknown well-formed tokens pass through verbatim, off-grammar values coerce to "unknown"). */
         origin: string
+        /** Why the backend fired a "trigger_fire" notification, such as "scheduled" (open set). Missing where it gave no reason. */
+        fire_reason?: string
         /** RFC3339 timestamp of when the backend queued it. */
         queued_at: string
         /** The notification body. */
@@ -5944,6 +5978,7 @@ declare module 'claude-code' {
         isImage: boolean
         file_uuid?: string
         content_sha256?: string
+        signed_sha256?: string
         media_type?: string
         pathValidated?: boolean
         upload_error?: string
@@ -5984,6 +6019,7 @@ declare module 'claude-code' {
         isImage: boolean
         file_uuid?: string
         content_sha256?: string
+        signed_sha256?: string
         media_type?: string
         pathValidated?: boolean
         upload_error?: string
@@ -6005,6 +6041,10 @@ declare module 'claude-code' {
       }[]
       /** ISO timestamp captured at tool execution on the emitting process. Optional — resumed sessions replay pre-sentAt outputs verbatim. */
       sentAt?: string
+      kept_back?: {
+        path: string
+        reason: string
+      }[]
       rendered_locally?: boolean
     }
     SetGoal: {
@@ -6137,6 +6177,16 @@ declare module 'claude-code' {
         from: string
         to: string
       }
+      /** With agent teams on, the IDs of unfinished tasks that block the task this call assigned or started */
+      openBlockers?: string[]
+    }
+    ThreadsReadMessages: {
+      rows: {}[]
+      note: string
+    }
+    ThreadsSendMessage: {
+      status: string
+      text: string
     }
     TodoWrite: {
       /** The todo list before the update */
@@ -6263,11 +6313,11 @@ declare module 'claude-code' {
         blocked: boolean
         /** The buttons to draw under the question, in Claude's order, its pick first. Two replies with the same label are listed once, and a reply whose label holds a key or token is left out. Empty when there is no question, and when the first button is left out. */
         actions: Array<{
-          /** A reply button's text. Draw it as plain text with no links. On a click, put exactly this text into the message box and let the person send it. Never send it yourself. */
+          /** A reply button's text. Draw it as plain text with no links. On a click, put exactly this text into the message box and let the person send it. Don't send it yourself unless you are one of Anthropic's Claude apps. */
           label: string
         } | {
-          /** One of the app's own buttons: verify checks this turn's changes; fix_ci, address_comments and resolve_conflicts act on an open pull request. The app shows each only while it applies. */
-          action: "verify" | "fix_ci" | "address_comments" | "resolve_conflicts"
+          /** One of the app's own buttons: verify checks this turn's changes; fix_ci, address_comments and resolve_conflicts act on an open pull request; archive archives the session. The app shows each only while it applies. */
+          action: "verify" | "fix_ci" | "address_comments" | "resolve_conflicts" | "archive"
         }>
       }
     }
