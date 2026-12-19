@@ -3,8 +3,8 @@
 The desktop app and VS Code can put part of Claude's answer into the prompt
 box as a quote. This mod does the same in the terminal: select text with the
 mouse, press Option+', and the selection goes into the prompt box as a
-markdown quote, where your cursor is. With nothing selected, Option+' quotes
-what is on the clipboard instead.
+markdown quote, where your cursor is. It can quote the clipboard too, so
+text copied in another app works the same way.
 
 It adds nothing to what Claude reads: no tool, no command, no system prompt
 text and no transcript row. Claude sees only the message you send.
@@ -32,9 +32,17 @@ you can type right away:
 Why a lock file and not a pinned version?
 ```
 
-To quote text from somewhere else (another app, or the classic view, where
-Claude Code cannot see your selection), copy it, then press Option+' with
-nothing selected in the chat.
+Which text Option+' quotes depends on **Copy on select** in `/config` (on
+unless you turned it off):
+
+| Copy on select | Option+' quotes                                                  |
+| :------------- | :--------------------------------------------------------------- |
+| On             | the clipboard: what you copied last, in the chat or in any app   |
+| Off            | your selection in the chat; with nothing selected, the clipboard |
+
+So with Copy on select on, select text in the chat or copy it anywhere, then
+press Option+'. In the classic view, where Claude Code cannot see your
+selection, copy the text and press Option+'.
 
 The quote goes in at the cursor. In the middle of a line it starts on a new
 line, and the rest of that line moves under the quote. Quote again to stack
@@ -64,6 +72,5 @@ When there is nothing to quote, a toast in the top right corner says why:
   is the only line-drawing character in it, or it spans the whole width of
   the chat: then its outer `│` are the frame's. A one-column table row,
   `│ alpha │`, loses its borders too. Clipboard text gets the same rules.
-- Claude Code keeps the selection after you press a key, until you select
-  again or send your next prompt. So Option+' right after a quote quotes the
-  same text again.
+- Option+' leaves the clipboard and the selection as they are. So pressing
+  it again quotes the same text again.

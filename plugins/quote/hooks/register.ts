@@ -1,8 +1,9 @@
-import type { EngineInterface, PromptBox, Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 import { quoteFor } from './format'
 
 const KEY = "'"
+const COPY_ON_SELECT = 'copyOnSelect'
 const NOTHING_TO_QUOTE =
   'Nothing to quote: select text in the conversation, or copy some.'
 const CLIPBOARD_MACOS_ONLY =
@@ -13,14 +14,11 @@ const REFUSALS = {
   unanswered: 'the prompt box did not answer',
 } as const
 
+type Source = () => Promise<string | undefined>
+
 let columns: number | undefined
 
 async function clipboardText($: EngineInterface): Promise<string | undefined> {
-  const { platform } = await $.session.info()
-  if (platform !== 'macos') {
-    $.ui.toast(CLIPBOARD_MACOS_ONLY)
-    return undefined
-  }
   const { exitCode, stdout, stderr } = await $.process.run(['pbpaste'])
   if (exitCode !== 0) {
     $.ui.toast(`Could not read the clipboard: ${stderr.trim()}`)
@@ -29,28 +27,38 @@ async function clipboardText($: EngineInterface): Promise<string | undefined> {
   return stdout
 }
 
-async function quoteOfClipboard(
-  $: EngineInterface,
-  box: Readonly<PromptBox>,
-): Promise<string | undefined> {
-  const copied = await clipboardText($)
-  if (copied === undefined) {
-    return undefined
-  }
-  const text = quoteFor(copied, box, columns)
-  if (text === '') {
-    $.ui.toast(NOTHING_TO_QUOTE)
-    return undefined
-  }
-  return text
+async function isCopiedOnSelect($: EngineInterface): Promise<boolean> {
+  const rows = await $.config.list()
+  return rows.find(row => row.key === COPY_ON_SELECT)?.value === true
 }
 
-async function quoteSelectionOrClipboard($: EngineInterface): Promise<void> {
-  const selected = await $.ui.selection()
+async function sourcesInOrder($: EngineInterface): Promise<Source[]> {
+  const fromSelection: Source = async () => (await $.ui.selection())?.text
+  const { platform } = await $.session.info()
+  if (platform !== 'macos') {
+    return [fromSelection]
+  }
+  const fromClipboard: Source = async () => clipboardText($)
+  return (await isCopiedOnSelect($))
+    ? [fromClipboard, fromSelection]
+    : [fromSelection, fromClipboard]
+}
+
+async function quoteToInsert($: EngineInterface): Promise<string | undefined> {
+  const sources = await sourcesInOrder($)
   const box = await $.prompt.read()
-  const fromSelection = quoteFor(selected?.text ?? '', box, columns)
-  const text =
-    fromSelection === '' ? await quoteOfClipboard($, box) : fromSelection
+  for (const source of sources) {
+    const text = quoteFor((await source()) ?? '', box, columns)
+    if (text !== '') {
+      return text
+    }
+  }
+  $.ui.toast(sources.length === 1 ? CLIPBOARD_MACOS_ONLY : NOTHING_TO_QUOTE)
+  return undefined
+}
+
+async function quote($: EngineInterface): Promise<void> {
+  const text = await quoteToInsert($)
   if (text === undefined) {
     return
   }
@@ -69,7 +77,7 @@ export const register: Register = on => {
       if (e.ctrl === true || e.shift === true) {
         return next(e)
       }
-      await quoteSelectionOrClipboard($)
+      await quote($)
       return {}
     },
   )
