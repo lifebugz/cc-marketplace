@@ -207,11 +207,11 @@ Examples at list prices, with a 1 hour cache:
 
 | Model      | Cached tokens | One refresh | One cold return | Cap | 12 refreshes |
 | :--------- | :------------ | :---------- | :-------------- | :-- | :----------- |
-| Opus 5.5   | 100,000       | $0.0242     | $0.78           | 32  | $0.29        |
-| Opus 5.5   | 300,000       | $0.0642     | $2.34           | 36  | $0.77        |
-| Sonnet 5.5 | 100,000       | $0.0121     | $0.39           | 32  | $0.15        |
+| Opus 5.6   | 100,000       | $0.0242     | $0.78           | 32  | $0.29        |
+| Opus 5.6   | 300,000       | $0.0642     | $2.34           | 36  | $0.77        |
+| Sonnet 5.6 | 100,000       | $0.0121     | $0.39           | 32  | $0.15        |
 | Fable 5.2  | 300,000       | $0.0684     | $4.74           | 69  | $0.82        |
-| Opus 5.5   | 2,000         | $0.0046     | $0.02           | 3   | (cap: 3)     |
+| Opus 5.6   | 2,000         | $0.0046     | $0.02           | 3   | (cap: 3)     |
 
 So a window pays off when you come back, after more than one cache lifetime,
 in at least one of every `Δ / (12·C)` or so idle stretches. cashwarm does not
@@ -286,8 +286,8 @@ folder, in `log/`.
   as a miss. On a 5 minute cache that wait usually means no refresh.
 - **Each refresh pays for a few output tokens**: a mod's request cannot ask for
   zero.
-- **A model with no row in the price table** is shown without refreshing:
-  cashwarm does not borrow another model's price.
+- **A model with no list price yet** is shown without refreshing: cashwarm does
+  not borrow another model's price. See [Prices of new models](#prices-of-new-models).
 - **Remote Control and cloud sessions** draw nothing of a mod's.
 - **Under `claude -p` and the Agent SDK** cashwarm tracks nothing and sends
   no refresh. `/cashwarm-all` there only asks the open chats.
@@ -296,12 +296,28 @@ folder, in `log/`.
   the pane has buttons. `/cashwarm-all` typed there would leave its line in
   the conversation.
 
-## Update the prices
+## Prices of new models
+
+cashwarm ships with a price table. When a chat runs on a Claude model the table
+does not list, cashwarm reads Anthropic's public
+[price page](https://platform.claude.com/docs/en/about-claude/pricing) by
+itself, and refreshing starts as soon as the price is found. No update of the
+plugin is needed.
+
+- The request is a plain page read from `platform.claude.com`. cashwarm adds
+  nothing to it about you, the chat or the model. It is also sent when
+  refreshing is off, because the pane shows costs then too.
+- The table it finds is kept on your computer for every chat. While every model
+  you use has a price, no request is sent.
+- When the page cannot be read or does not list the model yet, cashwarm says
+  so, leaves refreshing paused, and asks again after an hour.
+- A changed price of a model that is already listed is picked up after the next
+  time the page is read, or with a new version of the plugin. A chat that is
+  already open and has a price keeps it until it restarts.
+
+To update the table that ships with the plugin, run this from the repository's
+root. It writes `plugins/cashwarm/hooks/prices.ts`:
 
 ```
 bun scripts/cashwarm-prices.ts
 ```
-
-run from the repository's root. It reads the model price table of
-<https://platform.claude.com/docs/en/about-claude/pricing> and writes
-`plugins/cashwarm/hooks/prices.ts` with the date.

@@ -1,7 +1,7 @@
 import type { RefreshOverhead, Ttl } from '../types'
 
-import type { PriceRow } from './prices'
-import { USD_PER_MTOK } from './prices'
+import type { PriceRow, PriceTable } from './page'
+import { SHIPPED_PRICES } from './prices'
 
 export const TTL_MS: Readonly<Record<Ttl, number>> = {
   '5m': 5 * 60 * 1000,
@@ -26,6 +26,8 @@ export interface Tokens {
 
 const TOKENS_PER_MTOK = 1_000_000
 
+let tables: readonly PriceTable[] = [SHIPPED_PRICES]
+
 function namesModel(row: PriceRow, model: string): boolean {
   const at = model.indexOf(row.model)
   if (at === -1 || (at > 0 && model[at - 1] !== '-')) {
@@ -45,11 +47,29 @@ function perToken(row: PriceRow): Rates {
   }
 }
 
+export function usePrices(table: PriceTable): void {
+  tables = [table, SHIPPED_PRICES].sort((a, b) => b.asOf.localeCompare(a.asOf))
+}
+
+function tableFor(model: string): PriceTable | undefined {
+  return tables.find(table => table.rows.some(row => namesModel(row, model)))
+}
+
+export function hasPrice(model: string): boolean {
+  return tableFor(model) !== undefined
+}
+
+export function pricesAsOf(model: string): string {
+  return (tableFor(model) ?? tables[0] ?? SHIPPED_PRICES).asOf
+}
+
 export function ratesFor(
   model: string,
   promptTokens: number,
 ): Rates | undefined {
-  const rows = USD_PER_MTOK.filter(row => namesModel(row, model))
+  const rows = (tableFor(model)?.rows ?? []).filter(row =>
+    namesModel(row, model),
+  )
   const tiers = rows
     .filter(row => promptTokens > (row.overPromptTokens ?? -1))
     .sort((a, b) => (b.overPromptTokens ?? -1) - (a.overPromptTokens ?? -1))

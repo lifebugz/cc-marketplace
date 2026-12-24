@@ -9,14 +9,14 @@ import {
   refreshCost,
 } from '../hooks/money'
 import type { Rates } from '../hooks/money'
-import { USD_PER_MTOK } from '../hooks/prices'
-import type { PriceRow } from '../hooks/prices'
+import type { PriceRow } from '../hooks/page'
+import { SHIPPED_PRICES } from '../hooks/prices'
 
 const OVERHEAD = { input: 50, output: 200 }
 const MTOK = 1_000_000
 
 function listed(model: string, isOverTier = false): PriceRow {
-  const row = USD_PER_MTOK.find(
+  const row = SHIPPED_PRICES.rows.find(
     candidate =>
       candidate.model === model &&
       (candidate.overPromptTokens !== undefined) === isOverTier,
@@ -43,6 +43,12 @@ describe('the price a model id gets', () => {
   test('takes the row of its own version, not a shorter one', () => {
     expect(known('claude-opus-5-5', 1000).input * MTOK).toBe(
       listed('opus-5-5').input,
+    )
+    expect(known('claude-opus-5-6', 1000).input * MTOK).toBe(
+      listed('opus-5-6').input,
+    )
+    expect(known('claude-sonnet-5-6', 1000).input * MTOK).toBe(
+      listed('sonnet-5-6').input,
     )
     expect(known('claude-opus-5', 1000).read * MTOK).toBe(listed('opus-5').read)
     expect(known('claude-sonnet-4-6', 1000).input * MTOK).toBe(
