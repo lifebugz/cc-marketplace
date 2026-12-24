@@ -34,12 +34,13 @@ import {
   titlesIn,
 } from './calls'
 import type { Tokens } from './money'
-import { TTL_MS } from './money'
+import { TTL_MS, hasPrice, pricesAsOf, usePrices } from './money'
+import { PRICE_PAGE, keptPricesOf, priceTableOn } from './page'
+import type { KeptPrices, PriceTable } from './page'
 import type { PaneActions } from './pane'
 import { richPane, terminalPane } from './pane'
 import type { Settings } from './plan'
 import { expiresAt, judge } from './plan'
-import { PRICES_AS_OF } from './prices'
 import type { SessionStats, Totals } from './stats'
 import {
   ARCHIVE_KEY,
@@ -133,6 +134,9 @@ const STATE_OF: Readonly<Record<Done['outcome'], Ending['state']>> = {
 const SLEEP_GAP_MS = 30 * 1000
 const AWAKE_BEFORE_REFRESH_MS = 60 * 1000
 const OVERRIDES_KEY = 'overrides'
+const PRICES_KEY = 'prices'
+const PRICES_READ_MS = 60 * 1000
+const PRICE_PAGE_ASK_MS = 60 * 60 * 1000
 const STORE_TRIES = 5
 const CONTENDED = 'other sessions kept changing it'
 const NO_MENU = 'no /config row'
@@ -169,6 +173,9 @@ let hasEnded = false
 let titles: Titles = {}
 let dir = ''
 let isChatStale = true
+let isFindingPrice = false
+let pricesReadAt: number | undefined
+let toldPriceProblem = ''
 let lastTickAt: number | undefined
 let awakeSince = 0
 let shownStatus: string | undefined
@@ -368,7 +375,7 @@ async function boardOf($: EngineInterface): Promise<Board> {
       utcOffsetMinutes,
       DAYS_SHOWN,
     ),
-    pricesAsOf: PRICES_AS_OF,
+    pricesAsOf: pricesAsOf(current?.model ?? ''),
     isResetArmed: shown.isResetArmed,
     coldCauses: lastColdCauses(gapsFor(shown.period, now)),
   }
@@ -913,6 +920,96 @@ async function serveCall($: EngineInterface, now: number): Promise<boolean> {
   return true
 }
 
+async function readPricePage(
+  $: EngineInterface,
+  now: number,
+): Promise<PriceTable> {
+  const page = await $.http.fetch(PRICE_PAGE)
+  if (!page.ok) {
+    throw new Error(`it answered HTTP ${String(page.status)}`)
+  }
+  return priceTableOn(page.text, now)
+}
+
+function tellPriceProblem($: EngineInterface, problem: string): void {
+  if (problem !== toldPriceProblem) {
+    toldPriceProblem = problem
+    say($, `no price from Anthropic's price page: ${problem} · next try in 1h`)
+  }
+}
+
+async function askPricePage(
+  $: EngineInterface,
+  now: number,
+  model: string,
+): Promise<void> {
+  let table: PriceTable
+  try {
+    table = await readPricePage($, now)
+  } catch (error) {
+    tellPriceProblem($, reasonOf(error))
+    return
+  }
+  usePrices(table)
+  if (!hasPrice(model)) {
+    tellPriceProblem($, `it does not list ${model} yet`)
+  }
+  const found: KeptPrices = { askedAt: now, table }
+  await $.store.set(PRICES_KEY, found)
+  await note($, { event: 'prices', model, isListed: hasPrice(model) })
+}
+
+async function findPrice(
+  $: EngineInterface,
+  now: number,
+  model: string,
+): Promise<void> {
+  const held = await $.store.get(PRICES_KEY, { isVersioned: true })
+  const kept = keptPricesOf(held.value)
+  if (kept?.table !== undefined) {
+    usePrices(kept.table)
+  }
+  const askedAgo = kept === undefined ? Infinity : now - kept.askedAt
+  if (hasPrice(model) || (askedAgo >= 0 && askedAgo < PRICE_PAGE_ASK_MS)) {
+    return
+  }
+  const claim = await $.store.set(
+    PRICES_KEY,
+    { ...kept, askedAt: now },
+    { ifVersion: held.version },
+  )
+  if (claim.isSet) {
+    await askPricePage($, now, model)
+  }
+}
+
+async function priceModel(
+  $: EngineInterface,
+  now: number,
+  model: string,
+): Promise<void> {
+  const readAgo = pricesReadAt === undefined ? Infinity : now - pricesReadAt
+  const isRecent = readAgo >= 0 && readAgo < PRICES_READ_MS
+  if (
+    isFindingPrice ||
+    isRecent ||
+    hasPrice(model) ||
+    !model.includes('claude-')
+  ) {
+    return
+  }
+  isFindingPrice = true
+  pricesReadAt = now
+  try {
+    await findPrice($, now, model)
+  } catch (error) {
+    $.ui.log(`the kept prices failed: ${reasonOf(error)}`, { to: 'debug' })
+  } finally {
+    isFindingPrice = false
+  }
+  await draw($)
+}
+
 function hasBeenAwake(now: number): boolean {
   if (lastTickAt === undefined || now - lastTickAt > SLEEP_GAP_MS) {
     awakeSince = now
@@ -937,6 +1034,9 @@ async function tick($: EngineInterface): Promise<void> {
   })
   const now = hasServed ? await $.clock.now() : tickedAt
   const current = await read($, track)
+  if (current !== null) {
+    void priceModel($, now, current.model)
+  }
   const gap = current === null ? undefined : gapOf(current)
   const isDue =
     gap !== undefined && judge(gap, settings, now).kind === 'refresh'
@@ -961,6 +1061,10 @@ async function start($: EngineInterface): Promise<void> {
     overrides = overridesOf(await $.store.get(OVERRIDES_KEY))
     applyOverrides()
   })
+  const prices = keptPricesOf(await $.store.get(PRICES_KEY))?.table
+  if (prices !== undefined) {
+    usePrices(prices)
+  }
   forkTtl = await readForkTtl($)
   const compaction = await $.settings.read({ key: 'idleCompaction' })
   settings = {

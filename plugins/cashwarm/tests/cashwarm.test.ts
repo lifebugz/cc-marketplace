@@ -8,6 +8,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { TITLE_ROWS, answerOf, callOf } from '../hooks/calls'
 import { coldExtra, costOf, ratesFor } from '../hooks/money'
+import { PRICE_PAGE, keptPricesOf, priceTableOn } from '../hooks/page'
 import { NO_GAP, NO_TOTALS, sessionStatsOf, totalsFrom } from '../hooks/stats'
 import { clock, usd } from '../hooks/view'
 import type { GapRecord } from '../types'
@@ -305,6 +306,186 @@ describe('refreshing', () => {
       /no list price for claude-opus-9, refresh paused/,
     )
   })
+})
+
+const NEW_MODEL = 'claude-opus-9'
+const PRICE_COLUMNS =
+  '| Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens |'
+
+function pageWith(name: string, read = '$0.20'): string {
+  return [
+    PRICE_COLUMNS,
+    '| - | - | - | - | - | - |',
+    `| Claude ${name} | $4 / MTok | $5 / MTok | $8 / MTok | ${read} / MTok | $20 / MTok |`,
+  ].join('\n')
+}
+
+describe('a model the shipped price table does not list', () => {
+  test('is priced from the price page, kept for every chat, and refreshed', async ($, on) => {
+    const seen = world(on, { pricePage: pageWith('Opus 9') })
+    seen.state.usage = turnUsage({ model: NEW_MODEL })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 56 * MINUTE)
+
+    expect(seen.fetched).toEqual([PRICE_PAGE])
+    expect(seen.toasts).toEqual([])
+    expect(seen.prompts).toHaveLength(1)
+    expect(gaps(seen.stored)[0]?.spentUsd).toBeGreaterThan(0)
+    expect(keptPricesOf(seen.stored.get('prices'))?.table?.rows).toHaveLength(1)
+  })
+
+  test('is priced from the kept table with no request', async ($, on) => {
+    const seen = world(on, {
+      store: {
+        prices: {
+          askedAt: START - HOUR,
+          table: priceTableOn(pageWith('Opus 9'), START - HOUR),
+        },
+      },
+    })
+    seen.state.usage = turnUsage({ model: NEW_MODEL })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 56 * MINUTE)
+
+    expect(seen.fetched).toEqual([])
+    expect(seen.prompts).toHaveLength(1)
+  })
+
+  test('stays paused when the page does not list it, and says so once', async ($, on) => {
+    const seen = world(on, { pricePage: pageWith('Opus 8') })
+    seen.state.usage = turnUsage({ model: NEW_MODEL })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 50 * MINUTE)
+    expect(seen.fetched).toHaveLength(1)
+    await wait(seen.clock, 15 * MINUTE)
+
+    expect(seen.fetched).toHaveLength(2)
+    expect(seen.prompts).toEqual([])
+    expect(seen.toasts).toEqual([
+      "no price from Anthropic's price page: it does not list claude-opus-9 yet \u00b7 next try in 1h",
+    ])
+  })
+
+  test('says why when the page cannot be read', async ($, on) => {
+    const seen = world(on)
+    seen.state.usage = turnUsage({ model: NEW_MODEL })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, MINUTE)
+
+    expect(seen.toasts[0]).toContain('it answered HTTP 503')
+    expect(lastStatus(seen.statuses)).toContain('no list price')
+  })
+
+  test('waits when another chat asked the page within the hour', async ($, on) => {
+    const seen = world(on, {
+      pricePage: pageWith('Opus 9'),
+      store: { prices: { askedAt: START - 30 * MINUTE } },
+    })
+    seen.state.usage = turnUsage({ model: NEW_MODEL })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 20 * MINUTE)
+    expect(seen.fetched).toEqual([])
+    await wait(seen.clock, 12 * MINUTE)
+
+    expect(seen.fetched).toHaveLength(1)
+  })
+
+  test('lets one chat ask when two start together, and uses what it found', async ($, on) => {
+    const seen = world(on, {
+      pricePage: pageWith('Opus 9'),
+      othersWrite: {
+        prices: {
+          askedAt: START,
+          table: priceTableOn(pageWith('Opus 9'), START),
+        },
+      },
+    })
+    seen.state.usage = turnUsage({ model: NEW_MODEL })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 56 * MINUTE)
+
+    expect(seen.fetched).toEqual([])
+    expect(seen.prompts).toHaveLength(1)
+  })
+
+  test('keeps the table it had when the page cannot be read', async ($, on) => {
+    const table = priceTableOn(pageWith('Opus 8'), START - DAY)
+    const seen = world(on, {
+      store: { prices: { askedAt: START - DAY, table } },
+    })
+    seen.state.usage = turnUsage({ model: NEW_MODEL })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, MINUTE)
+
+    expect(seen.fetched).toHaveLength(1)
+    expect(keptPricesOf(seen.stored.get('prices'))?.table).toEqual(table)
+  })
+
+  test('does not blame the page when the store refuses the write', async ($, on) => {
+    const seen = world(on, {
+      pricePage: pageWith('Opus 9'),
+      deniedWrites: ['prices'],
+    })
+    seen.state.usage = turnUsage({ model: NEW_MODEL })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 2 * MINUTE)
+
+    expect(seen.fetched).toEqual([])
+    expect(seen.toasts).toEqual([])
+  })
+
+  test('asks the page nothing about a model that is not Claude', async ($, on) => {
+    const seen = world(on, { pricePage: pageWith('Opus 9') })
+    seen.state.usage = turnUsage({ model: 'some-other-model' })
+    await begin($)
+    await talk($)
+    await wait(seen.clock, 5 * MINUTE)
+
+    expect(seen.fetched).toEqual([])
+  })
+})
+
+describe('a model both the kept and the shipped table list', () => {
+  for (const [age, keptAt, isKeptUsed] of [
+    ['newer', Date.UTC(2100, 0, 1), true],
+    ['older', Date.UTC(2020, 0, 1), false],
+  ] as const) {
+    test(`takes the newer price when the kept table is ${age}`, async ($, on) => {
+      const seen = world(on, {
+        store: {
+          prices: {
+            askedAt: START,
+            table: priceTableOn(pageWith('Opus 5.6', '$2'), keptAt),
+          },
+        },
+      })
+      await begin($)
+      await talk($)
+      await wait(seen.clock, 56 * MINUTE)
+
+      const spent = gaps(seen.stored)[0]?.spentUsd ?? 0
+      expect(spent).toBeGreaterThan(0)
+      expect(spent > 0.1).toBe(isKeptUsed)
+    })
+  }
+})
+
+test('asks the price page nothing about a model it has a price for', async ($, on) => {
+  const seen = world(on)
+  await begin($)
+  await talk($)
+  await wait(seen.clock, 56 * MINUTE)
+
+  expect(seen.fetched).toEqual([])
+  expect(seen.prompts).toHaveLength(1)
 })
 
 describe('after the computer slept', () => {

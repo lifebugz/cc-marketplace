@@ -11,7 +11,7 @@ import { mock } from 'claude-code/testing'
 export const MINUTE = 60 * 1000
 export const HOUR = 60 * MINUTE
 export const START = Date.UTC(2026, 10, 20, 12)
-export const MODEL = 'claude-opus-5-5'
+export const MODEL = 'claude-opus-5-6'
 export const SESSION = 'session-one'
 export const PREFIX = 100_000
 export const TRANSCRIPT = '/sessions/session-one.jsonl'
@@ -30,6 +30,7 @@ export interface Stage {
   readonly settings?: Readonly<Record<string, unknown>>
   readonly othersWrite?: Readonly<Record<string, unknown>>
   readonly deniedWrites?: readonly string[]
+  readonly pricePage?: string
 }
 
 export interface HandClock {
@@ -50,6 +51,7 @@ export interface World {
   readonly stored: Map<string, unknown>
   readonly replies: ModelForkResult[]
   readonly toasts: string[]
+  readonly fetched: string[]
   readonly barToasts: { readonly text: string; readonly key: string }[]
   readonly opened: string[]
   readonly closed: string[]
@@ -117,6 +119,7 @@ export function world(on: On, stage: Stage = {}): World {
     stored: new Map(Object.entries(stage.store ?? {})),
     replies: [],
     toasts: [],
+    fetched: [],
     barToasts: [],
     opened: [],
     closed: [],
@@ -196,6 +199,18 @@ export function world(on: On, stage: Stage = {}): World {
     }
   })
   on('store.keys', () => ({ value: [...seen.stored.keys()] }))
+  on('http.fetch', (_$, e) => {
+    seen.fetched.push(e.url)
+    const text = stage.pricePage
+    return {
+      value: {
+        status: text === undefined ? 503 : 200,
+        ok: text !== undefined,
+        headers: {},
+        text: text ?? '',
+      },
+    }
+  })
   on('session.id', () => ({ value: SESSION }))
   on('session.root', () => ({ value: stage.root ?? '/work/shop' }))
   on('session.info', () => ({
